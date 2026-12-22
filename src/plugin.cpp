@@ -34,7 +34,8 @@ int textures[2] = {-1,-1}, current;
 uint32_t pixels[Width * Height];
 LONG lastSeq, token, heart, muted;
 ULONGLONG finishBy, started, lastFrame, allowLike, nextScroll;
-bool openRequested, probeRequested, interrupted, probe;
+bool openRequested, probeRequested, probe;
+const char* interruption;
 Command request;
 int32_t wheel;
 unsigned counter;
@@ -77,12 +78,18 @@ void show(int layer) {
 void text(const char* s, float y, float size, uint32_t color = white) {
     vh.drawText(s, .5f, y, size, color, 1);
 }
-void closeView(const char* reason = nullptr) {
+void closeView(const char* reason, const char* notification = nullptr) {
+    if (owner) {
+        char line[192];
+        sprintf_s(line, "6Reels: %s closed after %llu ms (%s)", probe ? "probe" : "viewer",
+                  GetTickCount64()-started, reason);
+        vh.logLine(line);
+    }
     show(0);
     if (owner) vh.inputOwnerPop(owner);
     owner = 0;
     // Give an already dispatched Like time to finish without blocking the game.
-    if (browser.frame && GetTickCount64() < finishBy && !reason) {
+    if (browser.frame && GetTickCount64() < finishBy && !notification) {
         InterlockedExchange64(&browser.frame->heartbeat, 0);
     } else {
         browser.stop();
@@ -101,32 +108,42 @@ void closeView(const char* reason = nullptr) {
     lastSeq = token = heart = muted = 0;
     probe = false;
     request = None;
-    if (reason) vh.showNotification(reason);
+    if (notification) vh.showNotification(notification);
+}
+void failView(const char* reason, const char* advice = nullptr) {
+    char message[160];
+    sprintf_s(message, "6Reels: %s", advice ? advice : reason);
+    closeView(reason, message);
 }
 void unload() {
     finishBy = 0;
-    closeView();
+    closeView("plugin unload");
     if (label > 0) vh.layerFree(label);
     if (screen > 0) vh.layerFree(screen);
 }
 void event(const char* name, const char* json, void*) {
-    if (strcmp(name, "phone_select") != 0) { interrupted = true; return; }
+    // ViceHook's event strings expire when the callback returns.
+    if (!strcmp(name, "mission_started")) { interruption = "mission started"; return; }
+    if (!strcmp(name, "player_died")) { interruption = "player died"; return; }
+    if (!strcmp(name, "menu_opened")) { interruption = "menu opened"; return; }
+    if (strcmp(name, "phone_select") != 0) return;
     unsigned focus, item;
     char home[6]{};
     if (sscanf_s(json, "{\"focused\":%u,\"item\":%u,\"home\":%5[a-z]", &focus, &item, home, 6u) != 3) return;
     if (item == launchFocused && focus == appId && strcmp(home, "true") == 0) {
         if (!owner) openRequested = true;
-    } else if (item == hash("temp_exit_screen") || owner) interrupted = true;
+    } else if (item == hash("temp_exit_screen")) interruption = "phone back";
+    else if (owner) interruption = "other phone selection";
 }
 void key(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
     if (alt || held || released) return;
     if (k == VK_END) {
-        if (owner) interrupted = true;
+        if (owner) interruption = "End key";
         else probeRequested = true;
         return;
     }
     if (!owner) return;
-    if (k == VK_ESCAPE || k == VK_BACK || k == 'R') interrupted = true;
+    if (k == VK_ESCAPE || k == VK_BACK || k == 'R') interruption = "back key";
     if (probe) return;
     if (k == VK_DOWN || k == VK_GAMEPAD_DPAD_DOWN) request = Next;
     if (k == VK_UP || k == VK_GAMEPAD_DPAD_UP) request = Previous;
@@ -186,35 +203,34 @@ void start(bool test, int32_t initialWheel, ULONGLONG now) {
     allowLike = now + 650;
     wheel = initialWheel;
     nextScroll = lastFrame = counter = 0;
-    if (!paint(false)) { closeView("6Reels: phone display unavailable"); return; }
+    if (!paint(false)) { failView("phone display unavailable"); return; }
     if (!test && browser.process) {
         browser.stop();
         finishBy = 0;
     }
-    if (!test && !browser.launch(GetModuleHandleW(L"ViceHook.dll"))) closeView("6Reels: could not start 6ReelsHost.exe");
+    if (!test && !browser.launch(GetModuleHandleW(L"ViceHook.dll"))) failView("could not start 6ReelsHost.exe");
 }
 void pump(ULONGLONG now, int32_t position) {
     if (probe) {
         if (!counter || (now-started)*30 >= counter*1000ull) {
             diagnostic();
-            if (!paint(true)) closeView("6Reels: texture upload failed");
+            if (!paint(true)) failView("texture upload failed");
         }
         return;
     }
     DWORD code = 0;
     if (!GetExitCodeProcess(browser.process, &code)) {
-        closeView("6Reels: cannot check browser status");
+        failView("cannot check browser status");
         return;
     }
     if (code != STILL_ACTIVE) {
-        char message[96];
-        sprintf_s(message, "6Reels: browser exited (code %lu)", code);
-        vh.logLine(message);
+        char reason[64];
+        sprintf_s(reason, "browser exit code %lu", code);
         switch (code) {
-        case 20: closeView("6Reels: open 6ReelsHost.exe and click Enable viewing"); break;
-        case 21: closeView("6Reels: profile busy. Finish desktop setup or close the other viewer"); break;
-        case 22: closeView("6Reels: startup failed. Check WebView2 and profile permissions"); break;
-        default: closeView(message); break;
+        case 20: failView(reason, "open 6ReelsHost.exe and click Enable viewing"); break;
+        case 21: failView(reason, "profile busy. Finish desktop setup or close the other viewer"); break;
+        case 22: failView(reason, "startup failed. Check WebView2 and profile permissions"); break;
+        default: failView(reason); break;
         }
         return;
     }
@@ -248,17 +264,17 @@ void pump(ULONGLONG now, int32_t position) {
             token = f.token; heart = f.heart; muted = f.muted;
         }
         InterlockedExchange(&f.busy, 0);
-        if (state == Blocked) { closeView("6Reels: check sign-in and enable viewing on desktop"); return; }
-        if (state == Failed) { closeView("6Reels: playback unavailable"); return; }
-        if (fresh && !paint(true, state == Compact)) { closeView("6Reels: texture upload failed"); return; }
+        if (state == Blocked) { failView("viewing blocked", "check sign-in and enable viewing on desktop"); return; }
+        if (state == Failed) { failView("playback unavailable"); return; }
+        if (fresh && !paint(true, state == Compact)) { failView("texture upload failed"); return; }
         if (fresh) stats.record(begin, now);
         if (state == Loading && token) {
             token = 0;
-            if (!paint(false)) { closeView(); return; }
+            if (!paint(false)) { failView("phone display unavailable"); return; }
         }
     }
     if ((!lastFrame && now-started > 25000) || (lastFrame && now-lastFrame > 5000))
-        closeView("6Reels: player timed out");
+        failView(lastFrame ? "playback timed out" : "startup timed out");
 }
 void tick() {
     if (!owner && browser.process && (GetTickCount64() >= finishBy ||
@@ -270,8 +286,14 @@ void tick() {
     bool inFront = vh.getMouseState(&mouse) != FALSE;
     bool phone = vh.phoneScreenOpen() != FALSE;
     bool focused = vh.phoneFocusedApp() == appId;
-    if (interrupted || !phone || !inFront || (owner && !vh.inputOwnerIsTop(owner)) || (owner && !probe && !focused)) {
-        if (owner || visible) closeView();
+    if (!interruption) {
+        if (!phone) interruption = "phone no longer visible";
+        else if (!inFront) interruption = "game lost focus";
+        else if (owner && !vh.inputOwnerIsTop(owner)) interruption = "another input owner";
+        else if (owner && !probe && !focused) interruption = "phone tile changed";
+    }
+    if (interruption) {
+        if (owner || visible) closeView(interruption);
     } else if (owner) {
         // Keep WASD, sprint, handbrake, analog sticks and triggers in the game.
         // ViceHook groups wheel interception with mouse buttons.
@@ -282,7 +304,8 @@ void tick() {
         if (probeRequested || (openRequested && focused)) start(probeRequested, mouse.wheel, GetTickCount64());
         else show(focused ? label : 0);
     } else if (visible) show(0);
-    interrupted = openRequested = probeRequested = false;
+    interruption = nullptr;
+    openRequested = probeRequested = false;
     request = None;
 }
 void run() {
@@ -300,7 +323,8 @@ void run() {
     text("Instagram",.86f,.026f);
     vh.layerEnd();
     vh.keyboardHandlerRegister(key);
-    for (auto e : {"phone_select","mission_started","player_died","menu_opened","save_started"})
+    // A background autosave leaves the phone and its input available.
+    for (auto e : {"phone_select","mission_started","player_died","menu_opened"})
         if (!vh.eventSubscribe(self,e,event,nullptr)) { vh.logLine("6Reels: event subscription failed"); return; }
     vh.phoneFocusedApp();
     if (!vh.phoneAppAdd(appId, defaultIcon)) vh.showNotification("6Reels: tile unavailable. End tests phone motion");

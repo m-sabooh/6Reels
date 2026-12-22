@@ -4,10 +4,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string>
 
 static void (*script)(), (*unload)();
 static KeyboardHandler keys;
-static VhEventHandler event;
+static std::map<std::string, VhEventHandler> handlers;
 static uint32_t tile;
 static char scenario[16];
 static bool unmuteSent, rejected, sending, rejectCase, closeCase;
@@ -26,14 +28,25 @@ static void check(bool valid, const char* message) {
 VH_API void scriptRegister(HMODULE, void (*s)()) { script = s; }
 VH_API void scriptUnregister(HMODULE) {}
 static bool busyNotice;
+static std::string lastClose;
 VH_API void showNotification(const char* msg) {
     printf("Notice: %s\n",msg);
     if (strstr(msg,"profile busy")) busyNotice=true;
 }
-VH_API void logLine(const char* msg) { puts(msg); }
+VH_API void logLine(const char* msg) {
+    if (strstr(msg," closed after ")) lastClose = msg;
+    puts(msg);
+}
 VH_API void unloadHandlerRegister(HMODULE, void (*s)()) { unload = s; }
 VH_API void keyboardHandlerRegister(KeyboardHandler k) { keys = k; }
-VH_API int eventSubscribe(HMODULE,const char*,VhEventHandler cb,void*) { event = cb; return 1; }
+VH_API int eventSubscribe(HMODULE,const char* name,VhEventHandler cb,void*) {
+    check(handlers.emplace(name,cb).second,"duplicate event subscription");
+    return static_cast<int>(handlers.size());
+}
+static void emit(const char* name, const char* json = "{}") {
+    auto it = handlers.find(name);
+    if (it != handlers.end()) it->second(name,json,nullptr);
+}
 VH_API BOOL phoneAppAdd(uint32_t id,uint64_t) { check(!tile,"duplicate tile"); tile = id; return TRUE; }
 VH_API uint32_t phoneFocusedApp() { return tile; }
 VH_API BOOL phoneScreenOpen() { return phone; }
@@ -105,6 +118,8 @@ static void advance() {
     fflush(stdout); since = GetTickCount64();
 }
 VH_API void scriptWait(DWORD) {
+    static const char* interrupts[] = {"mission_started","player_died","menu_opened"};
+    static size_t interruptIndex;
     Sleep(12);
     auto ms = GetTickCount64()-since;
     check(ms<26000,"timeout");
@@ -122,16 +137,19 @@ VH_API void scriptWait(DWORD) {
     case 4: {
         check(!owned && !shown,"focus loss"); focus=true;
         char json[128]; sprintf_s(json,"{\"focused\":%u,\"item\":%u,\"home\":true}",tile,0xE15DE0A1u);
-        keys(VK_GAMEPAD_A,1,0,0,0,0,0); event("phone_select",json,nullptr);
+        keys(VK_GAMEPAD_A,1,0,0,0,0,0); emit("phone_select",json);
+        if (rejectCase) emit("save_started");
         frames=0; advance(); break;
     }
     case 5:
         check(owned,"tile start"); keys(VK_GAMEPAD_A,1,0,0,0,1,0);
         if (canLike && red && frames>=12) {
             check(shown==2 && !muted,"player must start unmuted");
+            if (!rejectCase) emit("save_started");
             press(VK_GAMEPAD_A); baseline=unique; advance();
         } break;
     case 6:
+        check(owned && shown==2 && red,"autosave closed the first Reel");
         check(arrows && likeKey && muteKey && backKey,"viewer keys leaked");
         check(owned && !muted,"obsolete mute or back");
         if (ms>500 && ms<900) press(VK_RETURN);
@@ -142,6 +160,7 @@ VH_API void scriptWait(DWORD) {
         if (ms>=3000) {
             printf("Fixture motion: %.1f unique fps\n",(unique-baseline)*1000.0/ms);
             check(unique-baseline > 30,"video stalled");
+            emit("save_done");
             keys(VK_GAMEPAD_A,1,0,0,0,1,1);
             press('L');
             advance();
@@ -157,10 +176,13 @@ VH_API void scriptWait(DWORD) {
             if (closeCase) check(!owned && shown!=2,"back during Like");
             else check(rejected,"repeated rejected Like");
             if (ms>3100) { unload(); ExitProcess(0); }
-        } else if (muted && liked) { press(VK_GAMEPAD_DPAD_DOWN); advance(); }
+        } else if (muted && liked) {
+            press(VK_GAMEPAD_DPAD_DOWN); emit("save_started"); advance();
+        }
         break;
     case 9:
-        if (green && liked) { check(muted,"lost mute on scroll"); press('L'); advance(); } break;
+        check(owned && shown==2,"autosave closed viewer during scroll");
+        if (green && liked) { emit("save_done"); check(muted,"lost mute on scroll"); press('L'); advance(); } break;
     case 10:
         if (ms>500 && !unmuteSent) { press('M'); unmuteSent=true; }
         if (ms>1000 && !muted) { wheel+=120; advance(); } break;
@@ -169,24 +191,33 @@ VH_API void scriptWait(DWORD) {
     case 12:
         if (green && liked) { press(VK_DOWN); advance(); } break;
     case 13:
-        if (!owned) { check(shown==0 && !red && !green,"prompt cleanup"); advance(); } break;
+        if (!owned) {
+            check(shown==0 && !red && !green,"prompt cleanup");
+            check(lastClose.find("(viewing blocked)")!=std::string::npos,"missing prompt close reason");
+            advance();
+        } break;
     case 14:
         press(VK_END); advance(); break;
     case 15:
-        check(owned,"reopen after prompt"); event("mission_started","{}",nullptr); advance(); break;
+        check(owned,"reopen after prompt"); emit(interrupts[interruptIndex]); advance(); break;
     case 16:
-        check(!owned && shown==0,"mission"); press(VK_END); advance(); break;
+        check(!owned && shown==0,interrupts[interruptIndex]);
+        press(VK_END);
+        if (++interruptIndex < _countof(interrupts)) step = 15;
+        else advance();
+        break;
     case 17:
         check(owned,"before back"); press(VK_ESCAPE); advance();
         SetEnvironmentVariableW(L"SIXREELS_TEST_BUSY",L"1");
         break;
     case 18: {
         char json[128]; sprintf_s(json,"{\"focused\":%u,\"item\":%u,\"home\":true}",tile,0xE15DE0A1u);
-        event("phone_select",json,nullptr); advance(); break;
+        emit("phone_select",json); advance(); break;
     }
     case 19:
         if (owned) break;
         check(busyNotice && !shown,"profile conflict notice and cleanup");
+        check(lastClose.find("(browser exit code 21)")!=std::string::npos,"missing host exit code");
         press(VK_F9); advance(); break;
     case 20:
         check(!owned,"F9 reserved for VODKA"); press(VK_END); advance(); break;

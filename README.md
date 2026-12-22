@@ -9,7 +9,9 @@ Watch and scroll Instagram Reels on your 6 phone. This experimental Windows x64 
 3. Open `6Reels\6ReelsHost.exe` in your mods folder. Sign in on Instagram, open a Reel and select **Enable viewing**. Let setup close itself.
 4. Open the in-game phone and select the gray tile labeled **Instagram**. Use the wheel, arrow keys or D-pad to scroll. Playback starts unmuted. Press **M** to toggle sound, **R** to go back and **L** to Like.
 
-Version 0.2.1 leaves WASD available while the viewer is open. Like is experimental and can affect your real account. Avoid recording private content. Use desktop setup to sign out or clear the local browser profile.
+Version 0.3.0 keeps the viewer open during background autosaves. If your 6 phone returns to the app list unexpectedly, check the last `6Reels: viewer closed` line in `ViceHook.log` for the reason and elapsed time.
+
+WASD stays available while the viewer is open. Like is experimental and can affect your real account. Avoid recording private content. Use desktop setup to sign out or clear the local browser profile.
 
 WebView2 keeps sign-in data in `%LOCALAPPDATA%\6Reels\WebView2`. Keep that folder private. The player token in the source is a random number used to match a button press to the displayed Reel. It carries no Instagram credentials.
 
@@ -36,4 +38,4 @@ The test suite loads the release ASI with a mock ViceHook, exercises an offline 
 - The in-page check in src/player.js only attempts a Like on a fresh command carrying the displayed video's token. It requires one eligible visible player and a stable, matching English accessibility label. A filled heart on the page cannot confirm account activity. The viewer never retries a press automatically. The site can still change markup and behavior.
 - WebView2 renders at 360 x 640 with a scaled viewport. The ASI accepts both compact frames and legacy 512 x 910 frames. Only the diagnostic keeps the original full resolution in the current package. Upload and layer timing in ViceHook.log excludes asynchronous rendering.
 - The viewer reserves the navigation pad, mouse buttons and wheel, and individual phone keys. WASD, Shift, Space, sticks and triggers pass through. Only keyboard L requests a Like. WebView2 delivers one mouse press to the verified button. The offline fixture rejects scripted DOM clicks. Tests cover a delayed rejection, closing during a Like and ignored controller face buttons.
-- In-game testing confirmed audio, controls and Likes appearing in Instagram activity on one setup. Displayed FPS, simultaneous driving and viewing, incoming calls and long sessions still need testing.
+- In-game testing confirmed audio, controls and Likes appearing in Instagram activity on one setup. Offline tests cover autosaves at launch, during playback and while scrolling. The autosave fix, displayed FPS, simultaneous driving and viewing, incoming calls and long sessions still need in-game testing.

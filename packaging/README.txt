@@ -1,4 +1,4 @@
-6Reels v0.2.1 | Windows x64 | Story mode prototype
+6Reels v0.3.0 | Windows x64 | Story mode prototype
 
 Install
 -------
@@ -6,20 +6,21 @@ VODKA detects mods\6Reels.asi. A nested subfolder alone is invisible.
 Keep the entire package together until installation is finished.
 
 Close the game and 6Reels setup. In VODKA open Mods > Folders and copy
-the full path to your mods folder. Run "Install with ViceHook.cmd", paste
-the path and confirm it to install 6Reels with ViceHook 0.28.1.
+the full path to your mods folder. If you already have ViceHook 0.28.1,
+copy the contents of the included mods folder directly into that folder.
+Avoid mods\mods. When updating from v0.2.1, only 6Reels.asi needs replacing.
+Keep any disabled filename suffix when updating manually.
+
+The with-ViceHook package includes an installer for ViceHook 0.28.1 and
+6Reels. Run "Install with ViceHook.cmd", paste the path and confirm it.
 This uses PowerShell 7 and backs up a different ViceHook.dll inside
 mods\6Reels first. It preserves disabled filenames. ViceHook 0.3.5 cannot
 add a phone tile. The new hook affects all plugins, including Kerosene.
 The launcher proxy, existing saves and settings are left alone.
 
-Alternatively, run this in PowerShell 7 from the package folder
+Alternatively, run this in PowerShell 7 from the with-ViceHook package folder
   .\Install.ps1 -Mods '<full path to your mods folder>' -UpdateViceHook
 Omit -UpdateViceHook to keep that runner's existing hook.
-
-For manual first installation with a compatible hook already present, copy
-the CONTENTS of this package's mods folder directly into the runner's mods
-folder. Avoid mods\mods. Use Install.ps1 for updates to disabled copies.
 
 Expected enabled layout
   mods\ViceHook.dll
@@ -33,7 +34,7 @@ First run
 1. Return to VODKA's Mods page. Check that native mods, ViceHook and exactly
    one 6Reels.asi are enabled. The companion should have no separate entry.
 2. For a test without signing in, launch story mode, open the in-game phone
-   and press End. Look for a moving bar and a changing number. End again or B
+   and press End. Look for a moving bar and a changing number. End again or R
    restores the phone. The upload count in ViceHook.log is not display FPS.
 3. On the desktop open mods\6Reels\6ReelsHost.exe. Sign in manually on
    www.instagram.com, complete any challenges and select Open Reels. When
@@ -58,6 +59,14 @@ Instagram activity to verify the Like. "Unconfirmed" means the viewer could
 not verify the heart. It never retries automatically. After a press, the
 browser can stay open silently for up to three seconds after you go back.
 The player does not expose a general browser or arbitrary clicks.
+
+Unexpected exits
+----------------
+Background autosaves no longer close the viewer. Starting a mission, dying,
+opening the mod menu or switching away from the game still closes it.
+If you return to the app list unexpectedly, check ViceHook.log for the last
+"6Reels: viewer closed" line. It gives the elapsed time and reason. Share
+only that line when reporting the issue.
 
 Limits
 ------
