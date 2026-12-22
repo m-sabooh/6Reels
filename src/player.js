@@ -1,0 +1,95 @@
+// Called in the top-level WebView only. Return bounded numeric metadata, never
+// URLs, cookies, text, pixels or identifiers belonging to an account.
+(action, expected) => {
+    if (location.origin !== "https://www.instagram.com" ||
+        !/^\/(?:reels|reels?\/[\w-]+)\/?$/.test(location.pathname)) return "blocked";
+
+    const visible = el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.left < innerWidth && r.right > 0 &&
+            r.top < innerHeight && r.bottom > 0 && el.checkVisibility({opacityProperty:true,visibilityProperty:true});
+    };
+    const prompts = 'dialog[open],[role="dialog"],[aria-modal="true"],input[type="password"],' +
+        'input[autocomplete="one-time-code"],input[name="username"],form[action*="login"],' +
+        'a[href^="/accounts/login"],iframe[src*="challenge"],[role="menu"]';
+    if ([...document.querySelectorAll(prompts)].some(visible)) return "blocked";
+    const players = [...document.querySelectorAll("video")];
+    if (!players.length) return "novideo";
+    const videos = players.filter(v => {
+        if (!visible(v) || v.readyState < 2 || !v.videoWidth) return false;
+        const r = v.getBoundingClientRect();
+        const w = Math.min(innerWidth, r.right) - Math.max(0, r.left);
+        const h = Math.min(innerHeight, r.bottom) - Math.max(0, r.top);
+        return w > Math.min(240,innerWidth*.4) && h > innerHeight * .42 && h*w >= r.width*r.height*.82;
+    });
+    if (videos.length !== 1) return videos.length ? "multiple" : "waiting";
+    const v = videos[0], rect = v.getBoundingClientRect();
+    let w = rect.width, h = rect.height;
+    if (getComputedStyle(v).objectFit === "contain") {
+        const scale = Math.min(w/v.videoWidth, h/v.videoHeight);
+        w = v.videoWidth*scale;
+        h = v.videoHeight*scale;
+    }
+    const x = Math.round(Math.max(0,rect.left+(rect.width-w)/2));
+    const y = Math.round(Math.max(0,rect.top+(rect.height-h)/2));
+    w = Math.min(innerWidth-x, Math.round(w));
+    h = Math.min(innerHeight-y, Math.round(h));
+    if (w < 100 || h < 100) return "waiting";
+    // Instagram can put transparent playback controls several wrappers
+    // above the video. Only accept overlays in the same single-player box.
+    const center = document.elementFromPoint(x+w/2,y+h/2);
+    let container = v;
+    while (container && !container.contains(center)) container = container.parentElement;
+    if (!container || container === document.body || container === document.documentElement ||
+        (container !== v && container.querySelectorAll("video").length !== 1)) return "covered";
+    // Require a local, unambiguous English accessibility label. Never select
+    // the first heart on the whole page, a comment action or a coordinate.
+    let button = null, label = "";
+    for (let box = v.parentElement; box && box !== document.body; box = box.parentElement) {
+        if (box.querySelectorAll("video").length !== 1) break;
+        const buttons = new Map();
+        for (const icon of box.querySelectorAll('[aria-label="Like"],[aria-label="Unlike"]')) {
+            const b = icon.closest('button,[role="button"]');
+            if (!b || !visible(icon) || !visible(b)) continue;
+            if (b.closest('[role="dialog"],[role="listitem"],li') && !b.closest('[role="listitem"],li')?.contains(v))
+                continue;
+            const a = icon.getAttribute("aria-label");
+            if (buttons.has(b) && buttons.get(b) !== a) return "waiting";
+            buttons.set(b, a);
+        }
+        if (!buttons.size) continue;
+        if (buttons.size === 1) {
+            const [[b,a]] = buttons;
+            const r = b.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+            if (b.contains(top) && !b.matches(':disabled,[aria-disabled="true"]') &&
+                r.top >= rect.top-8 && r.bottom <= rect.bottom+80 &&
+                (!b.hasAttribute("aria-pressed") || b.getAttribute("aria-pressed") === String(a === "Unlike"))) {
+                button = b;
+                label = a;
+            }
+        }
+        break;
+    }
+    const now = performance.now(), bounds = [x,y,w,h,innerWidth,innerHeight].join(",");
+    let s = window.__sixReelsPlayer;
+    if (!s || s.v !== v || s.src !== v.currentSrc || s.stream !== v.srcObject || s.path !== location.pathname || s.bounds !== bounds) {
+        s = window.__sixReelsPlayer = {v,src:v.currentSrc,stream:v.srcObject,path:location.pathname,bounds,
+            token:crypto.getRandomValues(new Uint32Array(1))[0] % 2147483646 + 1};
+    }
+    if (s.button !== button || s.label !== label) {
+        s.button = button;
+        s.label = label;
+        s.since = now;
+    }
+    const settled = now - s.since >= 550;
+    if (action === 3 && expected === s.token && settled && label === "Like" && !s.sent && navigator.onLine) {
+        s.sent = now;
+        button.click();
+    }
+    let heart = 0;
+    if (settled && label === "Unlike") heart = 2;
+    else if (s.sent) heart = now - s.sent > 3000 ? 4 : 3;
+    else if (settled && label === "Like" && navigator.onLine) heart = 1;
+    return [s.token,heart,bounds].join(",");
+}

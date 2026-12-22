@@ -1,0 +1,35 @@
+# 6Reels
+
+Watch and scroll Instagram Reels on the GTA VI phone. This experimental Windows x64 mod uses ViceHook and a dedicated Microsoft Edge WebView2 profile. It targets story mode with VODKA.
+
+## Getting started
+
+1. Build the project below. The installer and mod files appear in `dist`.
+2. Close the game. Follow the [installation and rollback instructions](packaging/README.txt) to install the mod and enable ViceHook.
+3. Open `6Reels\6ReelsHost.exe` in your mods folder. Sign in on Instagram, open a Reel and select **Enable viewing**. Let setup close itself.
+4. Open the in-game phone and select the gray tile labeled **Instagram**. Use the wheel, arrow keys or D-pad to scroll. Press **Esc** or controller **B** to exit.
+
+This first build supports playback and scrolling. It takes over keyboard input while open. Like is experimental and can affect your real account. Avoid recording private content. Use desktop setup to sign out or clear the local browser profile.
+
+6Reels is an unofficial project under the [MIT license](LICENSE). It is unaffiliated with Rockstar Games, Take-Two and Meta. Third-party components retain their own licenses.
+
+## Build and verify
+
+Use Windows x64, PowerShell 7, Visual Studio 2022 Build Tools with x64 C++, Windows SDK, Roslyn and .NET Framework 4.8. The simulation also needs the Edge WebView2 Runtime and stable Rust with Cargo.
+
+~~~powershell
+.\build.ps1
+.\build.ps1 -Test
+~~~
+
+Both builds fetch pinned, SHA-256 checked archives for [ViceHook 0.28.1](https://github.com/0x000NULL/vicehook/releases/tag/v0.28.1) and [WebView2 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50). The installer is only exercised under build\launcher-test during tests. Neither build installs in the live mods folder.
+
+The test suite loads the release ASI with a mock ViceHook, exercises an offline browser fixture with two moving videos and checks setup, input, texture alternation, changed frames, Like, mute, a login prompt, focus loss, mission interruption and unload. The fixture intercepts requests in a separate test build and uses its own profile. The release executable contains no fixture or test URL. The Rust harness downloads [VODKA 0.8.1's mods.rs](https://github.com/skuza-oss/vodka/blob/v0.8.1/launcher/src-tauri/src/mods.rs) and calls its actual scanner and toggle code with an isolated mods directory. The launcher UI and the game are outside this harness.
+
+## Implementation notes
+
+- The ASI binds ViceHook exports at runtime. It uses the SDK's phone_select event and the selection value and placeholder icon documented by the [upstream phone app example](https://github.com/0x000NULL/vicehook/blob/7771d6816ee343da9bd761a43f41f1c7d72cb7bc/examples/phone-app/src/plugin.cpp). A single 512 x 1024 phone layer alternates texture IDs for its 512 x 910 video area. End tests that path without a browser.
+- The interactive prototype goes directly to WebView2 composition. It uses CapturePreviewAsync on the dedicated viewer, with one JPEG in progress and the previous one being fitted to opaque BGRA. No desktop capture API is involved. The route and active player must match across each preview.
+- The companion receives only an inherited anonymous mapping. It carries a fixed-size frame, numeric status, a heartbeat and one pending command. A job object ties browser lifetime to the plugin. The game never waits for a new frame. No ports, named pipes, credentials or script strings cross the mapping.
+- The in-page check in src/player.js only attempts a Like on a fresh command carrying the displayed video's token. It requires one eligible visible player and a stable, matching English accessibility label. An unconfirmed press is never retried automatically. The site can still change markup and behavior. Treat the live integration as unverified.
+- In-game performance, controller behavior, audio, call interruptions, long sessions and Like persistence need further testing.

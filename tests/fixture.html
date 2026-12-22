@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin:0; background:#fff; }
+video { width:100vw; height:100vh; display:block; object-fit:contain; }
+button { position:fixed; right:24px; top:55%; padding:16px; }
+</style>
+<main></main>
+<script>
+let index = 0, likes = 0;
+const main = document.querySelector('main');
+function show() {
+  main.replaceChildren();
+  if (index === 2) {
+    main.innerHTML = '<div role="dialog">Private login prompt<input type="password"></div>';
+    document.title = "prompt";
+    return;
+  }
+  const canvas = document.createElement('canvas'), g = canvas.getContext('2d');
+  canvas.width = 512; canvas.height = 910;
+  const video = document.createElement('video');
+  video.muted = video.autoplay = true;
+  video.srcObject = canvas.captureStream(30);
+  function paint() {
+    if (!video.isConnected) return;
+    g.fillStyle = index ? '#12bc65' : '#c32125';
+    g.fillRect(0,0,512,910);
+    g.fillStyle = 'white';
+    g.fillRect(Date.now()/4%512,60,25,100);
+    requestAnimationFrame(paint);
+  }
+  const b = document.createElement("button");
+  b.textContent = "Heart";
+  b.setAttribute('aria-label', index || likes ? 'Unlike' : 'Like');
+  b.onclick = () => {
+    document.title = "click " + index + " count " + ++likes;
+    b.setAttribute('aria-label', 'Unlike');
+  };
+  const outer = document.createElement('div'), inner = document.createElement('div');
+  inner.append(video);
+  outer.append(inner);
+  const controls = document.createElement('div');
+  controls.style.cssText = 'position:fixed;inset:0';
+  main.append(outer,controls,b);
+  paint();
+  document.title = "reel " + index;
+}
+window.addEventListener('wheel', e => { index = Math.max(0, index + Math.sign(e.deltaY)); show(); });
+show();
+</script>
