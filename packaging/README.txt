@@ -1,4 +1,4 @@
-6Reels v0.3.0 | Windows x64 | Story mode prototype
+6Reels v0.4.0 | Windows x64 | Story mode prototype
 
 Install
 -------
@@ -8,7 +8,8 @@ Keep the entire package together until installation is finished.
 Close the game and 6Reels setup. In VODKA open Mods > Folders and copy
 the full path to your mods folder. If you already have ViceHook 0.28.1,
 copy the contents of the included mods folder directly into that folder.
-Avoid mods\mods. When updating from v0.2.1, only 6Reels.asi needs replacing.
+Avoid mods\mods. When updating from v0.3.0, replace both 6Reels.asi and
+6Reels\6ReelsHost.exe. Keep your existing sign-in setup.
 Keep any disabled filename suffix when updating manually.
 
 The with-ViceHook package includes an installer for ViceHook 0.28.1 and
@@ -48,6 +49,7 @@ Controls
   D-pad down / up, arrow keys or wheel    Next / previous
   L                                       Like when "L Like" is visible
   M                                       Toggle sound (starts on)
+  P                                       Toggle performance panel and logging
   R, Esc, Backspace or End                 Exit
 
 Keyboard A stays available for steering. WASD, Shift, Space, controller
@@ -62,8 +64,10 @@ The player does not expose a general browser or arbitrary clicks.
 
 Unexpected exits
 ----------------
-Background autosaves no longer close the viewer. Starting a mission, dying,
-opening the mod menu or switching away from the game still closes it.
+Background autosaves leave the viewer open. Death, opening the mod menu
+or switching away from the game still closes it. To avoid periodic stutters,
+6Reels no longer requests mission scans. Playback closes if ViceHook reports
+a mission start, the phone disappears or another plugin takes input.
 If you return to the app list unexpectedly, check ViceHook.log for the last
 "6Reels: viewer closed" line. It gives the elapsed time and reason. Share
 only that line when reporting the issue.
@@ -73,6 +77,12 @@ Limits
 The viewer scales 360 x 640 video to the phone. ViceHook.log records uploads
 per second and game-thread upload time every ten seconds during playback.
 These numbers do not measure displayed FPS or total GPU overhead.
+Press P during playback for five-second samples in the panel and ViceHook.log.
+Ticks, Sent and Up show plugin ticks, host frames and phone uploads per second.
+Age measures preview start to phone submission. Viewer CPU includes browser
+helpers. Peak shows their combined peak committed memory with the host.
+An earlier test saw a long stall on first open. Incoming calls, messages
+and mission transitions still need in-game verification.
 This is an experimental integration. Verify controls, Like and performance
 in game. The site may reject embedded sign-in, pause playback or change its
 controls. If sign-in or playback is blocked, stop. Do not copy cookies.

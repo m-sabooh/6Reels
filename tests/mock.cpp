@@ -28,33 +28,56 @@ static void check(bool valid, const char* message) {
 VH_API void scriptRegister(HMODULE, void (*s)()) { script = s; }
 VH_API void scriptUnregister(HMODULE) {}
 static bool busyNotice;
+static bool perfWindow, perfTail, overlay, perfKey;
 static std::string lastClose;
 VH_API void showNotification(const char* msg) {
     printf("Notice: %s\n",msg);
     if (strstr(msg,"profile busy")) busyNotice=true;
 }
 VH_API void logLine(const char* msg) {
+    if (strstr(msg,"6Reels: perf1 ")) {
+        check(!rejectCase,"performance enabled by default");
+        if (strstr(msg,"partial=1")) perfTail=true;
+        else {
+            auto metric = [msg](const char* name) {
+                auto p = strstr(msg,name);
+                check(p!=nullptr,name);
+                return atof(p+strlen(name));
+            };
+            check(metric("ticks_s=")>=metric("uploads_s=") && metric("sent_s=")>=metric("uploads_s="),"invalid throughput");
+            check(metric("capture_ms=")>0 && metric("fit_ms=")>0 && metric("check_ms=")>0,"missing preview timings");
+            check(metric("wait_ms=")>=0 && metric("wait_ms=")<=metric("capture_ms="),"invalid capture wait");
+            check(metric("age_ms=")>0 && metric("copy_ms=")>0 && metric("tick_ms=")>0,"missing plugin timings");
+            check(metric("viewer_cpu=")>0 && metric("host_cpu=")>=0 && metric("peak_commit_mib=")>0,"resource counters");
+            perfWindow=true;
+        }
+    }
     if (strstr(msg," closed after ")) lastClose = msg;
     puts(msg);
 }
 VH_API void unloadHandlerRegister(HMODULE, void (*s)()) { unload = s; }
 VH_API void keyboardHandlerRegister(KeyboardHandler k) { keys = k; }
 VH_API int eventSubscribe(HMODULE,const char* name,VhEventHandler cb,void*) {
+    // ViceHook 0.28.1 events.cpp missionWanted() activates a recurring
+    // game-thread heap search for either explicit subscription.
+    check(strcmp(name,"mission_started") && strcmp(name,"mission_ended"),
+          "6Reels enables ViceHook's recurring mission scan");
     check(handlers.emplace(name,cb).second,"duplicate event subscription");
     return static_cast<int>(handlers.size());
 }
 static void emit(const char* name, const char* json = "{}") {
-    auto it = handlers.find(name);
-    if (it != handlers.end()) it->second(name,json,nullptr);
+    for (const auto& entry : handlers)
+        if (entry.first == name || entry.first == "*") entry.second(name,json,nullptr);
 }
 VH_API BOOL phoneAppAdd(uint32_t id,uint64_t) { check(!tile,"duplicate tile"); tile = id; return TRUE; }
 VH_API uint32_t phoneFocusedApp() { return tile; }
 VH_API BOOL phoneScreenOpen() { return phone; }
 VH_API BOOL phoneScreenShow(int id) { shown = id; return TRUE; }
-VH_API int layerBegin(int id) { canLike = liked = muted = rejected = sending = false; return id ? id : ++layer; }
+VH_API int layerBegin(int id) { overlay = canLike = liked = muted = rejected = sending = false; return id ? id : ++layer; }
 VH_API void layerEnd() {}
 VH_API void layerFree(int) {}
 VH_API void drawText(const char* msg,float,float,float,uint32_t,int) {
+    if (strstr(msg,"Viewer CPU")) overlay=true;
     if (!strcmp(msg,"L  Like")) canLike=true;
     check(strcmp(msg,"Liked")!=0,"unverified account success");
     if (!strcmp(msg,"Heart on page")) liked=true;
@@ -103,6 +126,7 @@ VH_API void blockGameKey(int k) {
     if (k=='L') likeKey=true;
     if (k=='M') muteKey=true;
     if (k=='R') backKey=true;
+    if (k=='P') perfKey=true;
 }
 VH_API BOOL inputOwnerPop(int id) { check(owned && id==7,"pop mismatch"); owned=false; return TRUE; }
 VH_API BOOL inputOwnerIsTop(int) { return owned; }
@@ -145,7 +169,10 @@ VH_API void scriptWait(DWORD) {
         check(owned,"tile start"); keys(VK_GAMEPAD_A,1,0,0,0,1,0);
         if (canLike && red && frames>=12) {
             check(shown==2 && !muted,"player must start unmuted");
+            check(!overlay && !perfWindow && perfKey,"performance default or binding");
+            if (!rejectCase) press('P');
             if (!rejectCase) emit("save_started");
+            emit("another_plugin:unrelated");
             press(VK_GAMEPAD_A); baseline=unique; advance();
         } break;
     case 6:
@@ -166,17 +193,19 @@ VH_API void scriptWait(DWORD) {
             advance();
         } break;
     case 7:
+        if (!rejectCase && ms>2400) check(perfWindow && overlay,"missing performance overlay");
         check(!liked || (!rejectCase && ms>=2200),"premature heart confirmation");
         if (closeCase && sending && ms>250) { press('R'); advance(); }
         else if (rejectCase && rejected) { press('L'); advance(); }
-        else if (liked && red) { press('M'); advance(); }
+        else if (liked && red) { press('P'); press('M'); advance(); }
         break;
     case 8:
         if (closeCase || rejectCase) {
-            if (closeCase) check(!owned && shown!=2,"back during Like");
+            if (closeCase) check(!owned && shown!=2 && perfTail,"back during Like");
             else check(rejected,"repeated rejected Like");
             if (ms>3100) { unload(); ExitProcess(0); }
         } else if (muted && liked) {
+            check(perfWindow && perfTail && !overlay,"performance toggle off");
             press(VK_GAMEPAD_DPAD_DOWN); emit("save_started"); advance();
         }
         break;
@@ -199,11 +228,15 @@ VH_API void scriptWait(DWORD) {
     case 14:
         press(VK_END); advance(); break;
     case 15:
-        check(owned,"reopen after prompt"); emit(interrupts[interruptIndex]); advance(); break;
+        check(owned,"reopen after prompt");
+        if (interruptIndex == _countof(interrupts)) phone=false;
+        else emit(interrupts[interruptIndex]);
+        advance(); break;
     case 16:
-        check(!owned && shown==0,interrupts[interruptIndex]);
+        check(!owned && shown==0,phone ? interrupts[interruptIndex] : "phone hidden without a mission event");
+        phone=true;
         press(VK_END);
-        if (++interruptIndex < _countof(interrupts)) step = 15;
+        if (++interruptIndex <= _countof(interrupts)) step = 15;
         else advance();
         break;
     case 17:

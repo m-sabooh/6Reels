@@ -40,6 +40,7 @@ try {
     Copy-Item 'build\vh\NOTICE.md' "$companion\ViceHook-NOTICE.md" -Force
     Copy-Item 'packaging\Install.ps1','packaging\README.txt','packaging\Install with ViceHook.cmd' dist -Force
     if ($Test) {
+        & .\tests\performance.ps1
         $exports = dumpbin.exe /nologo /exports "$runtime\ViceHook.dll" | ForEach-Object {
             if ($_ -match '^\s+\d+\s+\w+\s+\w+ (\w+)$') { $Matches[1] }
         }

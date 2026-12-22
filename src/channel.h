@@ -10,6 +10,11 @@ enum Command : LONG { None, Next, Previous, Like, Mute };
 enum State : LONG { Loading, Playing, Blocked, Failed, Compact };
 enum Heart : LONG { Unknown, Available, OnPage, Pending, Unconfirmed };
 
+// Cumulative Stopwatch counts copied under the existing frame lock. QPC uses
+// the same clock in both processes. Keep the legacy frame prefix intact.
+struct PreviewStats {
+    LONG64 checks, checkTicks, captures, captureTicks, waitTicks, fits, fitTicks, publishTicks, busy, captureStart;
+};
 // Private unnamed mapping. Offset layout shared with Channel.cs. Neither end waits
 // on the other. The producer replaces stale frames, the consumer skips busy ones.
 struct Frame {
@@ -17,8 +22,11 @@ struct Frame {
     volatile LONG64 command;
     volatile LONG64 heartbeat; // Zero requests a muted shutdown after a recent click.
     uint32_t pixels[Width * Height];
+    volatile LONG64 measure;
+    PreviewStats preview;
 };
 static_assert(offsetof(Frame, pixels) == 40);
+static_assert(offsetof(Frame, measure) == 1863720 && sizeof(PreviewStats) == 80);
 
 struct Host {
     HANDLE process{}, job{};

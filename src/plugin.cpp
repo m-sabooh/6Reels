@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "main.h"
 #include "channel.h"
+#include "performance.h"
 #include <algorithm>
 #include <cstring>
 
@@ -29,6 +30,8 @@ constexpr uint64_t defaultIcon = 0x7F76BAFA77B67264ull;
 constexpr unsigned launchFocused = 0xE15DE0A1;
 constexpr uint32_t white = 0xffffffff, pink = 0xff548aff;
 Host browser;
+Performance perf;
+bool measure, togglePerf;
 int owner, label, screen, visible;
 int textures[2] = {-1,-1}, current;
 uint32_t pixels[Width * Height];
@@ -79,6 +82,7 @@ void text(const char* s, float y, float size, uint32_t color = white) {
     vh.drawText(s, .5f, y, size, color, 1);
 }
 void closeView(const char* reason, const char* notification = nullptr) {
+    if (perf.active) perf.report(browser, vh.logLine, true);
     if (owner) {
         char line[192];
         sprintf_s(line, "6Reels: %s closed after %llu ms (%s)", probe ? "probe" : "viewer",
@@ -145,6 +149,7 @@ void key(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
     if (!owner) return;
     if (k == VK_ESCAPE || k == VK_BACK || k == 'R') interruption = "back key";
     if (probe) return;
+    if (k == 'P') togglePerf = true;
     if (k == VK_DOWN || k == VK_GAMEPAD_DPAD_DOWN) request = Next;
     if (k == VK_UP || k == VK_GAMEPAD_DPAD_UP) request = Previous;
     if (k == 'M') request = Mute;
@@ -186,6 +191,12 @@ bool paint(bool video, bool compact = false) {
         vh.drawText("MOTION TEST",.96f,.019f,.019f,pink,2);
         text("End / R   Close",.96f,.022f);
     } else {
+        if (perf.active && video) {
+            vh.drawRect(.025f,.072f,.95f,.119f,0x10121cef);
+            text(perf.rate,.08f,.026f);
+            text(perf.timing,.115f,.026f);
+            text(perf.resources,.15f,.026f);
+        }
         const char* hearts[] = {"", "L  Like", "Heart on page", "Sending...", "Unconfirmed"};
         if (video && heart >= 0 && heart <= 4) vh.drawText(hearts[heart],.96f,.017f,.023f,pink,2);
         text(muted ? "Up / Down     M  Unmute     R  Back" : "Up / Down     M  Mute     R  Back",.961f,.021f);
@@ -208,7 +219,10 @@ void start(bool test, int32_t initialWheel, ULONGLONG now) {
         browser.stop();
         finishBy = 0;
     }
-    if (!test && !browser.launch(GetModuleHandleW(L"ViceHook.dll"))) failView("could not start 6ReelsHost.exe");
+    if (!test) {
+        if (!browser.launch(GetModuleHandleW(L"ViceHook.dll"))) failView("could not start 6ReelsHost.exe");
+        else if (measure) perf.begin(browser, true);
+    }
 }
 void pump(ULONGLONG now, int32_t position) {
     if (probe) {
@@ -236,6 +250,11 @@ void pump(ULONGLONG now, int32_t position) {
     }
     Frame& f = *browser.frame;
     InterlockedExchange64(&f.heartbeat, now);
+    if (togglePerf) {
+        measure = !measure;
+        if (measure) perf.begin(browser, false);
+        else perf.report(browser, vh.logLine, true);
+    }
     if (abs(static_cast<long long>(position)-wheel) >= WHEEL_DELTA) {
         request = position < wheel ? Next : Previous;
         wheel = position;
@@ -257,9 +276,17 @@ void pump(ULONGLONG now, int32_t position) {
         LONG state = f.state;
         bool fresh = (state == Playing || state == Compact) && f.sequence != lastSeq;
         LARGE_INTEGER begin{};
+        PreviewStats sample{};
+        LONG64 copied = 0;
+        unsigned sent = 0;
         if (fresh) {
             QueryPerformanceCounter(&begin);
             memcpy(pixels, f.pixels, state == Compact ? StreamWidth*StreamHeight*sizeof(uint32_t) : sizeof pixels);
+            if (perf.active) {
+                copied = Performance::now();
+                sample = f.preview;
+                sent = unsigned(f.sequence) - unsigned(lastSeq);
+            }
             lastSeq = f.sequence; lastFrame = now;
             token = f.token; heart = f.heart; muted = f.muted;
         }
@@ -267,12 +294,15 @@ void pump(ULONGLONG now, int32_t position) {
         if (state == Blocked) { failView("viewing blocked", "check sign-in and enable viewing on desktop"); return; }
         if (state == Failed) { failView("playback unavailable"); return; }
         if (fresh && !paint(true, state == Compact)) { failView("texture upload failed"); return; }
-        if (fresh) stats.record(begin, now);
+        if (fresh) {
+            if (perf.active) perf.upload(sample, sent, begin.QuadPart, copied, Performance::now());
+            stats.record(begin, now);
+        }
         if (state == Loading && token) {
             token = 0;
             if (!paint(false)) { failView("phone display unavailable"); return; }
         }
-    }
+    } else if (perf.active) ++perf.w.busy;
     if ((!lastFrame && now-started > 25000) || (lastFrame && now-lastFrame > 5000))
         failView(lastFrame ? "playback timed out" : "startup timed out");
 }
@@ -299,6 +329,7 @@ void tick() {
         // ViceHook groups wheel interception with mouse buttons.
         for (int vk : {VK_UP, VK_DOWN, int('R'), VK_BACK, VK_ESCAPE, int('L'), int('M')})
             vh.blockGameKey(vk);
+        if (!probe) vh.blockGameKey('P');
         pump(GetTickCount64(), mouse.wheel);
     } else if (vh.inputOwnerTop(nullptr,0) == 0) {
         if (probeRequested || (openRequested && focused)) start(probeRequested, mouse.wheel, GetTickCount64());
@@ -306,6 +337,7 @@ void tick() {
     } else if (visible) show(0);
     interruption = nullptr;
     openRequested = probeRequested = false;
+    togglePerf = false;
     request = None;
 }
 void run() {
@@ -323,13 +355,21 @@ void run() {
     text("Instagram",.86f,.026f);
     vh.layerEnd();
     vh.keyboardHandlerRegister(key);
-    // A background autosave leaves the phone and its input available.
-    for (auto e : {"phone_select","mission_started","player_died","menu_opened"})
-        if (!vh.eventSubscribe(self,e,event,nullptr)) { vh.logLine("6Reels: event subscription failed"); return; }
+    // Naming mission_started enables recurring game-thread heap scans even
+    // with the phone closed. Listen passively and filter in event() instead.
+    if (!vh.eventSubscribe(self,"*",event,nullptr)) { vh.logLine("6Reels: event subscription failed"); return; }
     vh.phoneFocusedApp();
     if (!vh.phoneAppAdd(appId, defaultIcon)) vh.showNotification("6Reels: tile unavailable. End tests phone motion");
     vh.logLine("6Reels ready. End on phone for motion test.");
-    for (;;) { tick(); vh.scriptWait(0); }
+    for (;;) {
+        LONG64 before = perf.active ? Performance::now() : 0;
+        tick();
+        if (before && perf.active) {
+            perf.tick(before);
+            perf.report(browser, vh.logLine, false);
+        }
+        vh.scriptWait(0);
+    }
 }
 }
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {

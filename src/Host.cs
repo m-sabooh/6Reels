@@ -272,6 +272,7 @@ sealed class Host : Form {
         using (var second = new MemoryStream(256*1024)) {
             var bytes = first;
             int capturedEpoch = -1, capturedToken = 0;
+            long previousCapture = 0;
             while (!stopped) {
                 if (pipe.Closing) {
                     web.IsMuted = true;
@@ -287,7 +288,13 @@ sealed class Host : Form {
                 long cmd = pipe.Take();
                 int action = (int)cmd, token = (int)(cmd >> 32);
                 if (action == 4) muted = !muted;
+                bool measuring = pipe.Measuring;
+                long check = measuring ? Stopwatch.GetTimestamp() : 0;
                 var meta = await Inspect(start >= scrollUntil ? action : 0, token);
+                if (measuring) {
+                    pipe.Stats.Checks++;
+                    pipe.Stats.CheckTicks += Stopwatch.GetTimestamp() - check;
+                }
                 if (stopped) return;
                 if (pipe.Closing) continue;
                 if (meta == null || before != epoch || action == 1 || action == 2) {
@@ -314,18 +321,32 @@ sealed class Host : Form {
                 var completed = bytes;
                 bytes = bytes == first ? second : first;
                 bytes.SetLength(0);
+                long captureStart = measuring ? Stopwatch.GetTimestamp() : 0;
                 Task capture = web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg,bytes);
                 if (capturedEpoch == epoch && capturedToken == meta[0]) {
+                    long fit = measuring ? Stopwatch.GetTimestamp() : 0;
                     Fit(completed,frame,meta);
+                    if (measuring) {
+                        pipe.Stats.Fits++;
+                        pipe.Stats.FitTicks += Stopwatch.GetTimestamp() - fit;
+                    }
                     web.IsMuted = muted;
-                    pipe.Publish(frame, meta[0], meta[1], muted);
+                    pipe.Publish(frame, meta[0], meta[1], muted, measuring ? previousCapture : 0);
                 } else {
                     pipe.Blank(0);
                     web.IsMuted = true;
                 }
                 capturedToken = meta[0];
                 capturedEpoch = before;
+                long waitStart = measuring ? Stopwatch.GetTimestamp() : 0;
                 await capture;
+                previousCapture = captureStart;
+                if (measuring) {
+                    pipe.Stats.Captures++;
+                    long complete = Stopwatch.GetTimestamp();
+                    pipe.Stats.CaptureTicks += complete - captureStart;
+                    pipe.Stats.WaitTicks += complete - waitStart;
+                }
                 long now = timer.ElapsedMilliseconds;
                 deadline = Math.Max(deadline + 33, now);
                 int delay = (int)(deadline - now);
