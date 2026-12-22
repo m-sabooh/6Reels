@@ -20,7 +20,19 @@ function show() {
   canvas.width = 512; canvas.height = 910;
   const video = document.createElement('video');
   video.muted = video.autoplay = true;
-  video.srcObject = canvas.captureStream(30);
+  video.volume = 0;
+  const sound = document.createElement('button');
+  sound.style.cssText = 'top:auto;bottom:12px;right:12px;width:48px;height:48px;border-radius:50%;background:blue';
+  sound.innerHTML = '<svg aria-label="Unmute"></svg>';
+  video.onvolumechange = () => {
+    sound.firstChild.setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute');
+    if (!video.isConnected) return;
+    document.title = "audio " + index + (video.muted || !video.volume ? " off" : " on");
+  };
+  const stream = canvas.captureStream(30);
+  const audio = new AudioContext();
+  stream.addTrack(audio.createMediaStreamDestination().stream.getAudioTracks()[0]);
+  video.srcObject = stream;
   function paint() {
     if (!video.isConnected) return;
     g.fillStyle = index ? '#12bc65' : '#c32125';
@@ -36,13 +48,21 @@ function show() {
     if (!e.isTrusted) { document.title = "rejected synthetic click"; return; }
     document.title = "click " + index + " count " + ++likes;
     b.setAttribute('aria-label', 'Unlike');
+    setTimeout(() => {
+      if (main.hasAttribute('data-reject')) {
+        b.setAttribute('aria-label', 'Like');
+        document.title = 'rejected';
+      } else {
+        document.title = 'saved';
+      }
+    }, 1400);
   };
   const outer = document.createElement('div'), inner = document.createElement('div');
   inner.append(video);
   outer.append(inner);
   const controls = document.createElement('div');
   controls.style.cssText = 'position:fixed;inset:0';
-  main.append(outer,controls,b);
+  main.append(outer,controls,b,sound);
   paint();
   document.title = "reel " + index;
 }

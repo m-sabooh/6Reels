@@ -1,4 +1,4 @@
-6Reels v0.2.0 | Windows x64 | Story mode prototype
+6Reels v0.2.1 | Windows x64 | Story mode prototype
 
 Install
 -------
@@ -45,17 +45,18 @@ First run
 Controls
 --------
   D-pad down / up, arrow keys or wheel    Next / previous
-  Controller A, keyboard L or Enter       Like when "A / L Like" is visible
-  X or M                                  Mute or unmute the browser
-  B, Esc, Backspace or End                 Exit
+  L                                       Like when "L Like" is visible
+  M                                       Toggle sound (starts on)
+  R, Esc, Backspace or End                 Exit
 
 Keyboard A stays available for steering. WASD, Shift, Space, controller
 sticks and triggers pass through to the game. Use the wheel or D-pad while
 moving. ViceHook groups mouse buttons with the wheel, so clicks stay blocked.
-Release controller A after opening. Only press Like on a Reel you want to like.
-A single press can change your real account. "Liked" reflects the page's
-English Unlike label. It cannot verify server persistence. If the status
-is ambiguous, Like is disabled. Instagram may mute playback separately.
+Only press L on a Reel you want to like. A press can change your account.
+"Heart on page" means the page shows an English Unlike label. Check your
+Instagram activity to verify the Like. "Unconfirmed" means the viewer could
+not verify the heart. It never retries automatically. After a press, the
+browser can stay open silently for up to three seconds after you go back.
 The player does not expose a general browser or arbitrary clicks.
 
 Limits

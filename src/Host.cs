@@ -159,7 +159,8 @@ sealed class Host : Form {
             using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("player.js")))
                 script = reader.ReadToEnd();
             var profile = Path.Combine(Root,"WebView2");
-            var env = await CoreWebView2Environment.CreateAsync(null,profile);
+            var options = pipe == null ? null : new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+            var env = await CoreWebView2Environment.CreateAsync(null,profile,options);
             if (stopped) return;
             if (pipe == null) controller = await env.CreateCoreWebView2ControllerAsync(Handle);
             else {
@@ -227,7 +228,8 @@ sealed class Host : Form {
     async Task<int[]> Inspect(int action, int token) {
         reason = "Open Reels and wait for the page to finish loading.";
         if (!ready || !Reels(web.Source) || stopped) return null;
-        var result = await web.ExecuteScriptAsync("("+script+")("+action+","+token+")");
+        string audio = pipe == null ? "null" : muted ? "true" : "false";
+        var result = await web.ExecuteScriptAsync("("+script+")("+action+","+token+","+audio+")");
         if (stopped || !Reels(web.Source)) return null;
         switch (result.Trim('"')) {
             case "blocked":
@@ -264,13 +266,21 @@ sealed class Host : Form {
     // next preview before fitting this one. Neither stream is used twice.
     async Task StreamFrames() {
         var timer = Stopwatch.StartNew();
-        long scrollUntil = 0, deadline = 0;
+        long scrollUntil = 0, deadline = 0, finishUntil = 0;
         using (var frame = new Bitmap(Channel.Width,Channel.Height,PixelFormat.Format32bppPArgb))
         using (var first = new MemoryStream(256*1024))
         using (var second = new MemoryStream(256*1024)) {
             var bytes = first;
             int capturedEpoch = -1, capturedToken = 0;
             while (!stopped) {
+                if (pipe.Closing) {
+                    web.IsMuted = true;
+                    pipe.Blank(0);
+                    long remaining = finishUntil - timer.ElapsedMilliseconds;
+                    if (remaining > 0) await Task.Delay((int)remaining);
+                    Close();
+                    return;
+                }
                 if (pipe.Expired) { Close(); return; }
                 var start = timer.ElapsedMilliseconds;
                 int before = epoch;
@@ -279,6 +289,7 @@ sealed class Host : Form {
                 if (action == 4) muted = !muted;
                 var meta = await Inspect(start >= scrollUntil ? action : 0, token);
                 if (stopped) return;
+                if (pipe.Closing) continue;
                 if (meta == null || before != epoch || action == 1 || action == 2) {
                     capturedEpoch = -1;
                     pipe.Blank(0);
@@ -298,6 +309,7 @@ sealed class Host : Form {
                     player.SendMouseInput(CoreWebView2MouseEventKind.LeftButtonDown,CoreWebView2MouseEventVirtualKeys.LeftButton,0,target);
                     player.SendMouseInput(CoreWebView2MouseEventKind.LeftButtonUp,0,0,target);
                     player.SendMouseInput(CoreWebView2MouseEventKind.Leave,0,0,Point.Empty);
+                    finishUntil = timer.ElapsedMilliseconds + 2500;
                 }
                 var completed = bytes;
                 bytes = bytes == first ? second : first;

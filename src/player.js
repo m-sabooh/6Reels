@@ -1,6 +1,6 @@
 // Called in the top-level WebView only. Return bounded numeric metadata, never
 // URLs, cookies, text, pixels or identifiers belonging to an account.
-(action, expected) => {
+(action, expected, muted) => {
     if (location.origin !== "https://www.instagram.com" ||
         !/^\/(?:reels|reels?\/[\w-]+)\/?$/.test(location.pathname)) return "blocked";
 
@@ -77,6 +77,25 @@
         s = window.__sixReelsPlayer = {v,src:v.currentSrc,stream:v.srcObject,path:location.pathname,bounds,
             token:crypto.getRandomValues(new Uint32Array(1))[0] % 2147483646 + 1};
     }
+    // WebView2's audio switch cannot unmute a video muted by the page.
+    // Leave desktop setup alone and only adjust the verified player.
+    if (muted !== null) {
+        if (v.muted !== muted) v.muted = muted;
+        if (!muted && v.volume === 0) v.volume = 1;
+
+        // Hide only the small sound control over the lower-right video corner.
+        // Opacity preserves layout and leaves the underlying video intact.
+        for (const icon of document.querySelectorAll('svg[aria-label],button[aria-label],[role="button"][aria-label]')) {
+            if (!/^(?:unmute|mute|toggle audio|audio is (?:muted|playing)|turn sound (?:on|off))[.]?$/i.test(icon.getAttribute("aria-label"))) continue;
+            const badge = icon.closest('button,[role="button"]') || icon;
+            if (badge.contains(v) || badge.style.opacity === "0") continue;
+            const r = badge.getBoundingClientRect();
+            const dx = x+w-r.left-r.width/2, dy = y+h-r.top-r.height/2;
+            if (r.width > 0 && r.width <= 96 && r.height > 0 && r.height <= 96 &&
+                dx >= 0 && dx <= 110 && dy >= 0 && dy <= 110)
+                badge.style.setProperty("opacity","0","important");
+        }
+    }
     if (s.button !== button || s.label !== label) {
         s.button = button;
         s.label = label;
@@ -111,8 +130,11 @@
         }
     }
     let heart = 0;
-    if (settled && label === "Unlike") heart = 2;
-    else if (s.sent) heart = now - s.sent > 3000 ? 4 : 3;
+    // The page can optimistically flip the heart and later undo it.
+    // No DOM state proves that a Like reached account activity.
+    if (s.sent && now - s.sent < 2500) heart = 3;
+    else if (settled && label === "Unlike") heart = 2;
+    else if (s.sent) heart = 4;
     else if (settled && label === "Like" && navigator.onLine) heart = 1;
     return [s.token,heart,bounds,targetX,targetY].join(",");
 }

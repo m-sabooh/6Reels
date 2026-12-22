@@ -56,16 +56,34 @@ try {
         New-Item -ItemType Directory -Force "$mock\shadow" | Out-Null
         Copy-Item "$package\6Reels.asi" "$mock\shadow" -Force
         Copy-Item $core,$loader,'tests\fixture.html' $helper -Force
-        Set-Content "$helper\fixture.log" ''
-        $setup = Start-Process -FilePath "$helper\6ReelsHost.exe" -WorkingDirectory $helper -WindowStyle Hidden -PassThru -Wait
-        if ($setup.ExitCode) { throw 'Desktop setup fixture failed' }
-        Push-Location $mock
-        try { Invoke-Compiler '.\runner.exe' @() } finally { Pop-Location }
-        $log = Get-Content "$helper\fixture.log"
-        if (Test-Path "$helper\test-profile\viewing.enabled") { throw 'Prompt did not revoke viewing' }
-        if (($log -match 'click').Count -ne 1 -or $log -notcontains 'click 0 count 1' -or $log -notcontains 'prompt') {
-            throw 'Unexpected Like or prompt behavior'
-        }
+        $previousCase = $env:SIXREELS_CASE
+        try {
+            foreach ($case in 'normal','reject','close') {
+                $env:SIXREELS_CASE = $case
+                Write-Host "Testing offline Like ($case)"
+                Set-Content "$helper\fixture.log" ''
+                $setup = Start-Process -FilePath "$helper\6ReelsHost.exe" -WorkingDirectory $helper -WindowStyle Hidden -PassThru -Wait
+                if ($setup.ExitCode) { throw 'Desktop setup fixture failed' }
+                Push-Location $mock
+                try { Invoke-Compiler '.\runner.exe' @() } finally { Pop-Location }
+                $log = Get-Content "$helper\fixture.log"
+                $expected = if ($case -eq 'reject') { 'rejected' } else { 'saved' }
+                if (($log -match 'click').Count -ne 1 -or $log -notcontains 'click 0 count 1' -or
+                    $log -notcontains $expected -or $log -notcontains 'audio 0 on' -or
+                    $log -notcontains 'browser audible') {
+                    throw "Unexpected Like or startup audio behavior ($case)"
+                }
+                if ($case -eq 'close' -and ($log -join ',') -notmatch 'click 0 count 1,.*browser muted,.*saved') {
+                    throw 'Browser did not mute while finishing the Like'
+                }
+                if ($case -eq 'normal') {
+                    if (Test-Path "$helper\test-profile\viewing.enabled") { throw 'Prompt did not revoke viewing' }
+                    if ($log -notcontains 'prompt' -or $log -notcontains 'audio 0 off' -or $log -notcontains 'audio 1 on') {
+                        throw 'Unexpected mute or prompt behavior'
+                    }
+                }
+            }
+        } finally { $env:SIXREELS_CASE = $previousCase }
         Write-Host 'PASS: offline WebView2, controls and phone simulation'
         & .\tests\launcher.ps1
     }

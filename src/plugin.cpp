@@ -33,7 +33,7 @@ int owner, label, screen, visible;
 int textures[2] = {-1,-1}, current;
 uint32_t pixels[Width * Height];
 LONG lastSeq, token, heart, muted;
-ULONGLONG started, lastFrame, allowLike, nextScroll;
+ULONGLONG finishBy, started, lastFrame, allowLike, nextScroll;
 bool openRequested, probeRequested, interrupted, probe;
 Command request;
 int32_t wheel;
@@ -81,7 +81,13 @@ void closeView(const char* reason = nullptr) {
     show(0);
     if (owner) vh.inputOwnerPop(owner);
     owner = 0;
-    browser.stop();
+    // Give an already dispatched Like time to finish without blocking the game.
+    if (browser.frame && GetTickCount64() < finishBy && !reason) {
+        InterlockedExchange64(&browser.frame->heartbeat, 0);
+    } else {
+        browser.stop();
+        finishBy = 0;
+    }
     stats.report(GetTickCount64());
     if (probe) {
         char msg[100];
@@ -98,6 +104,7 @@ void closeView(const char* reason = nullptr) {
     if (reason) vh.showNotification(reason);
 }
 void unload() {
+    finishBy = 0;
     closeView();
     if (label > 0) vh.layerFree(label);
     if (screen > 0) vh.layerFree(screen);
@@ -119,12 +126,12 @@ void key(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
         return;
     }
     if (!owner) return;
-    if (k == VK_ESCAPE || k == VK_BACK || k == VK_GAMEPAD_B) interrupted = true;
+    if (k == VK_ESCAPE || k == VK_BACK || k == 'R') interrupted = true;
     if (probe) return;
     if (k == VK_DOWN || k == VK_GAMEPAD_DPAD_DOWN) request = Next;
     if (k == VK_UP || k == VK_GAMEPAD_DPAD_UP) request = Previous;
-    if (k == 'M' || k == VK_GAMEPAD_X) request = Mute;
-    if ((k == 'L' || k == VK_RETURN || k == VK_GAMEPAD_A) && request == None)
+    if (k == 'M') request = Mute;
+    if (k == 'L' && request == None)
         request = Like;
 }
 
@@ -160,11 +167,11 @@ bool paint(bool video, bool compact = false) {
     else text("Opening Reels...",.48f,.034f);
     if (probe) {
         vh.drawText("MOTION TEST",.96f,.019f,.019f,pink,2);
-        text("End / B   Close",.96f,.022f);
+        text("End / R   Close",.96f,.022f);
     } else {
-        const char* hearts[] = {"", "A / L  Like", "Liked", "Checking...", "Unconfirmed"};
+        const char* hearts[] = {"", "L  Like", "Heart on page", "Sending...", "Unconfirmed"};
         if (video && heart >= 0 && heart <= 4) vh.drawText(hearts[heart],.96f,.017f,.023f,pink,2);
-        text(muted ? "Up / Down     X  Unmute     B  Back" : "Up / Down     X  Mute     B  Back",.961f,.021f);
+        text(muted ? "Up / Down     M  Unmute     R  Back" : "Up / Down     M  Mute     R  Back",.961f,.021f);
     }
     vh.layerEnd();
     show(screen);
@@ -180,6 +187,10 @@ void start(bool test, int32_t initialWheel, ULONGLONG now) {
     wheel = initialWheel;
     nextScroll = lastFrame = counter = 0;
     if (!paint(false)) { closeView("6Reels: phone display unavailable"); return; }
+    if (!test && browser.process) {
+        browser.stop();
+        finishBy = 0;
+    }
     if (!test && !browser.launch(GetModuleHandleW(L"ViceHook.dll"))) closeView("6Reels: could not start 6ReelsHost.exe");
 }
 void pump(ULONGLONG now, int32_t position) {
@@ -222,6 +233,7 @@ void pump(ULONGLONG now, int32_t position) {
             vh.showNotification("6Reels: wait for playback to settle");
         else {
             allowLike = now+1500;
+            finishBy = now+3000;
             vh.logLine("6Reels: Like requested");
         }
     }
@@ -249,6 +261,11 @@ void pump(ULONGLONG now, int32_t position) {
         closeView("6Reels: player timed out");
 }
 void tick() {
+    if (!owner && browser.process && (GetTickCount64() >= finishBy ||
+        WaitForSingleObject(browser.process, 0) != WAIT_TIMEOUT)) {
+        browser.stop();
+        finishBy = 0;
+    }
     VhMouse mouse{sizeof(VhMouse)};
     bool inFront = vh.getMouseState(&mouse) != FALSE;
     bool phone = vh.phoneScreenOpen() != FALSE;
@@ -258,7 +275,7 @@ void tick() {
     } else if (owner) {
         // Keep WASD, sprint, handbrake, analog sticks and triggers in the game.
         // ViceHook groups wheel interception with mouse buttons.
-        for (int vk : {VK_UP, VK_DOWN, VK_RETURN, VK_BACK, VK_ESCAPE, int('L'), int('M')})
+        for (int vk : {VK_UP, VK_DOWN, int('R'), VK_BACK, VK_ESCAPE, int('L'), int('M')})
             vh.blockGameKey(vk);
         pump(GetTickCount64(), mouse.wheel);
     } else if (vh.inputOwnerTop(nullptr,0) == 0) {

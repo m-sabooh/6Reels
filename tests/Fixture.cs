@@ -48,10 +48,12 @@ static class Fixture {
         web.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
         web.WebResourceRequested += (s,e) => {
             var bytes = e.Request.Uri == "https://www.instagram.com/reels/" ?
-                File.ReadAllBytes("fixture.html") : new byte[0];
+                System.Text.Encoding.UTF8.GetBytes(File.ReadAllText("fixture.html").Replace("<main>",
+                    Environment.GetEnvironmentVariable("SIXREELS_CASE") == "reject" ? "<main data-reject>" : "<main>")) : new byte[0];
             e.Response = web.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: text/html");
         };
         web.NavigationCompleted += (s,e) => Report("Simulated page loaded " + e.IsSuccess);
+        web.IsMutedChanged += (s,e) => Report(web.IsMuted ? "browser muted" : "browser audible");
         web.DocumentTitleChanged += (s,e) => Report(web.DocumentTitle);
     }
 }

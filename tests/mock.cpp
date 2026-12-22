@@ -9,6 +9,8 @@ static void (*script)(), (*unload)();
 static KeyboardHandler keys;
 static VhEventHandler event;
 static uint32_t tile;
+static char scenario[16];
+static bool unmuteSent, rejected, sending, rejectCase, closeCase;
 static bool focus = true, owned, phone = true, green, red, canLike, liked, muted;
 static int layer, shown, texture, frames, lastId = -1, wheel;
 static ULONGLONG since, begin;
@@ -36,12 +38,15 @@ VH_API BOOL phoneAppAdd(uint32_t id,uint64_t) { check(!tile,"duplicate tile"); t
 VH_API uint32_t phoneFocusedApp() { return tile; }
 VH_API BOOL phoneScreenOpen() { return phone; }
 VH_API BOOL phoneScreenShow(int id) { shown = id; return TRUE; }
-VH_API int layerBegin(int id) { canLike = liked = muted = false; return id ? id : ++layer; }
+VH_API int layerBegin(int id) { canLike = liked = muted = rejected = sending = false; return id ? id : ++layer; }
 VH_API void layerEnd() {}
 VH_API void layerFree(int) {}
 VH_API void drawText(const char* msg,float,float,float,uint32_t,int) {
-    if (strstr(msg,"A / L  Like")) canLike=true;
-    if (!strcmp(msg,"Liked")) liked=true;
+    if (!strcmp(msg,"L  Like")) canLike=true;
+    check(strcmp(msg,"Liked")!=0,"unverified account success");
+    if (!strcmp(msg,"Heart on page")) liked=true;
+    if (!strcmp(msg,"Unconfirmed")) rejected=true;
+    if (!strcmp(msg,"Sending...")) sending=true;
     if (strstr(msg,"Unmute")) muted=true;
 }
 VH_API void drawRect(float,float,float,float,uint32_t) {}
@@ -55,6 +60,11 @@ VH_API BOOL setTexturePixels(int,const uint32_t* p,int w,int h) {
     auto color = p[(h/2)*w+w/2];
     red = (color>>16&255)>150 && (color>>8&255)<100;
     green = (color>>8&255)>145 && (color>>16&255)<90;
+    if (red || green) {
+        // Center of the fixture's round blue sound control at 2/3 zoom.
+        auto corner = p[(h-24)*w+w-24];
+        check((corner&255)<150,"sound badge obscures video");
+    }
     if (red) {
         // The fixture draws a moving white bar on this row. Only count
         // changed pictures, even when WebView2 returns duplicate previews.
@@ -73,11 +83,13 @@ VH_API int inputOwnerPush(HMODULE,const char*,uint32_t mask) {
     check(!(mask & VH_BLOCK_KEYBOARD),"WASD blocked by viewer");
     check(!owned && mask==(VH_BLOCK_PAD_NAV | VH_BLOCK_MOUSE),"wrong input block"); owned=true; return 7;
 }
-static bool arrows, likeKey;
+static bool arrows, likeKey, muteKey, backKey;
 VH_API void blockGameKey(int k) {
     check(k!='W' && k!='A' && k!='S' && k!='D' && k!=VK_SPACE && k!=VK_SHIFT,"movement key blocked");
     if (k==VK_DOWN) arrows=true;
     if (k=='L') likeKey=true;
+    if (k=='M') muteKey=true;
+    if (k=='R') backKey=true;
 }
 VH_API BOOL inputOwnerPop(int id) { check(owned && id==7,"pop mismatch"); owned=false; return TRUE; }
 VH_API BOOL inputOwnerIsTop(int) { return owned; }
@@ -101,7 +113,7 @@ VH_API void scriptWait(DWORD) {
         check(tile && shown==1 && !owned,"label"); press(VK_END); advance(); break;
     case 1:
         if (ms>450) {
-            check(shown==2 && frames>=10 && owned,"probe"); press(VK_GAMEPAD_B); advance();
+            check(shown==2 && frames>=10 && owned,"probe"); press('R'); advance();
         } break;
     case 2:
         check(!owned && shown==0,"probe back"); press(VK_END); advance(); break;
@@ -116,27 +128,42 @@ VH_API void scriptWait(DWORD) {
     case 5:
         check(owned,"tile start"); keys(VK_GAMEPAD_A,1,0,0,0,1,0);
         if (canLike && red && frames>=12) {
-            check(shown==2,"player"); baseline=unique; advance();
+            check(shown==2 && !muted,"player must start unmuted");
+            press(VK_GAMEPAD_A); baseline=unique; advance();
         } break;
     case 6:
-        check(arrows && likeKey,"viewer keys leaked");
+        check(arrows && likeKey && muteKey && backKey,"viewer keys leaked");
+        check(owned && !muted,"obsolete mute or back");
+        if (ms>500 && ms<900) press(VK_RETURN);
+        if (ms>1000 && ms<1400) press(VK_GAMEPAD_X);
+        if (ms>1500 && ms<1900) press(VK_GAMEPAD_B);
         press('A');
         check(canLike && !liked,"steering or held A changed Like state");
         if (ms>=3000) {
             printf("Fixture motion: %.1f unique fps\n",(unique-baseline)*1000.0/ms);
             check(unique-baseline > 30,"video stalled");
             keys(VK_GAMEPAD_A,1,0,0,0,1,1);
-            press(GetEnvironmentVariableW(L"SIXREELS_TEST_PAD",nullptr,0) ? VK_GAMEPAD_A : 'L');
+            press('L');
             advance();
         } break;
     case 7:
-        if (liked && red) { press(VK_GAMEPAD_X); advance(); } break;
+        check(!liked || (!rejectCase && ms>=2200),"premature heart confirmation");
+        if (closeCase && sending && ms>250) { press('R'); advance(); }
+        else if (rejectCase && rejected) { press('L'); advance(); }
+        else if (liked && red) { press('M'); advance(); }
+        break;
     case 8:
-        if (muted && liked) { press(VK_GAMEPAD_DPAD_DOWN); advance(); } break;
+        if (closeCase || rejectCase) {
+            if (closeCase) check(!owned && shown!=2,"back during Like");
+            else check(rejected,"repeated rejected Like");
+            if (ms>3100) { unload(); ExitProcess(0); }
+        } else if (muted && liked) { press(VK_GAMEPAD_DPAD_DOWN); advance(); }
+        break;
     case 9:
-        if (green && liked) { press(VK_RETURN); advance(); } break;
+        if (green && liked) { check(muted,"lost mute on scroll"); press('L'); advance(); } break;
     case 10:
-        if (ms>500) { wheel+=120; advance(); } break;
+        if (ms>500 && !unmuteSent) { press('M'); unmuteSent=true; }
+        if (ms>1000 && !muted) { wheel+=120; advance(); } break;
     case 11:
         if (red && liked) { press(VK_DOWN); advance(); } break;
     case 12:
@@ -169,6 +196,9 @@ VH_API void scriptWait(DWORD) {
     }
 }
 extern "C" __declspec(dllexport) void test() {
+    GetEnvironmentVariableA("SIXREELS_CASE",scenario,sizeof scenario);
+    rejectCase = !strcmp(scenario,"reject");
+    closeCase = !strcmp(scenario,"close");
     begin = since = GetTickCount64();
     check(LoadLibraryW(L"shadow\\6Reels.asi") && script,"load"); script();
     check(false,"script returned unexpectedly");

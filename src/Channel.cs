@@ -24,7 +24,14 @@ sealed unsafe class Channel : IDisposable {
         data = null;
     }
     public long Take() => Interlocked.Exchange(ref *(long*)(data+6), 0);
-    public bool Expired => GetTickCount64() - (ulong)Interlocked.Read(ref *(long*)(data+8)) > 2500;
+    ulong Heartbeat => (ulong)Interlocked.Read(ref *(long*)(data+8));
+    public bool Closing => Heartbeat == 0;
+    public bool Expired {
+        get {
+            ulong last = Heartbeat;
+            return last != 0 && GetTickCount64() - last > 2500;
+        }
+    }
     public void Blank(int state) {
         if (Interlocked.CompareExchange(ref data[0], 1, 0) != 0) return;
         try {

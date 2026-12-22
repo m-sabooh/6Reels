@@ -8,14 +8,14 @@ constexpr int Width = 512, Height = 910;
 constexpr int StreamWidth = 360, StreamHeight = 640;
 enum Command : LONG { None, Next, Previous, Like, Mute };
 enum State : LONG { Loading, Playing, Blocked, Failed, Compact };
-enum Heart : LONG { Unknown, Available, Liked, Pending, Unconfirmed };
+enum Heart : LONG { Unknown, Available, OnPage, Pending, Unconfirmed };
 
 // Private unnamed mapping. Offset layout shared with Channel.cs. Neither end waits
 // on the other. The producer replaces stale frames, the consumer skips busy ones.
 struct Frame {
     volatile LONG busy, sequence, state, heart, muted, token;
     volatile LONG64 command;
-    volatile LONG64 heartbeat;
+    volatile LONG64 heartbeat; // Zero requests a muted shutdown after a recent click.
     uint32_t pixels[Width * Height];
 };
 static_assert(offsetof(Frame, pixels) == 40);
