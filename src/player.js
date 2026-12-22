@@ -83,13 +83,36 @@
         s.since = now;
     }
     const settled = now - s.since >= 550;
+    let targetX = 0, targetY = 0;
     if (action === 3 && expected === s.token && settled && label === "Like" && !s.sent && navigator.onLine) {
-        s.sent = now;
-        button.click();
+        const r = button.getBoundingClientRect();
+        const cx = Math.round(r.left+r.width/2), cy = Math.round(r.top+r.height/2);
+        if (cx>0 && cy>0 && cx<innerWidth && cy<innerHeight && button.contains(document.elementFromPoint(cx,cy))) {
+            // Cancel input if the player or heart changes between the read
+            // and WebView2 delivering the user's mouse press.
+            const guard = new AbortController();
+            const verify = e => {
+                if (!button.contains(e.target) || !v.isConnected || s.src !== v.currentSrc ||
+                    s.stream !== v.srcObject || s.path !== location.pathname ||
+                    (!button.matches('[aria-label="Like"]') && !button.querySelector('[aria-label="Like"]')) ||
+                    button.matches('[aria-pressed="true"],[aria-disabled="true"]') ||
+                    button.querySelector('[aria-label="Unlike"]')) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                }
+                if (e.type === "click") guard.abort();
+            };
+            for (const name of ["pointerdown","mousedown","pointerup","mouseup","click"])
+                window.addEventListener(name,verify,{capture:true,signal:guard.signal});
+            setTimeout(()=>guard.abort(),500);
+            s.sent = now;
+            targetX = cx;
+            targetY = cy;
+        }
     }
     let heart = 0;
     if (settled && label === "Unlike") heart = 2;
     else if (s.sent) heart = now - s.sent > 3000 ? 4 : 3;
     else if (settled && label === "Like" && navigator.onLine) heart = 1;
-    return [s.token,heart,bounds].join(",");
+    return [s.token,heart,bounds,targetX,targetY].join(",");
 }

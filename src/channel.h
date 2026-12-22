@@ -5,8 +5,9 @@
 #include <string>
 
 constexpr int Width = 512, Height = 910;
+constexpr int StreamWidth = 360, StreamHeight = 640;
 enum Command : LONG { None, Next, Previous, Like, Mute };
-enum State : LONG { Loading, Playing, Blocked, Failed };
+enum State : LONG { Loading, Playing, Blocked, Failed, Compact };
 enum Heart : LONG { Unknown, Available, Liked, Pending, Unconfirmed };
 
 // Private unnamed mapping. Offset layout shared with Channel.cs. Neither end waits

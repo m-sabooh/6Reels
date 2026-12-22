@@ -1,5 +1,8 @@
 /build/
 /dist/
+/releases/
+/AGENTS.md
+/SESSION.md
 /GTA-VI-Reels-plan.md
 /.vs/
 *.user
@@ -11,9 +14,21 @@
 *.dll
 *.exe
 **/WebView2/
+**/EBWebView/
+*.WebView2/
 **/test-profile/
 viewing.enabled
 .env
+.env.*
+Cookies
+Cookies-journal
+Login Data
+Login Data-journal
+Local State
+cookies.txt
+cookies.json
+storageState.json
+*.har
 *.obj
 *.exp
 *.lib

@@ -71,7 +71,7 @@ sealed class Host : Form {
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(-16000,-16000);
-            ClientSize = new Size(540,940);
+            ClientSize = new Size(Channel.Width,Channel.Height);
         } else {
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(640,560);
@@ -169,6 +169,7 @@ sealed class Host : Form {
             }
             if (stopped) { controller.Close(); return; }
             controller.Bounds = ViewBounds();
+            if (player != null) controller.ZoomFactor = Channel.Width / 540.0;
             controller.IsVisible = true;
             controller.AllowExternalDrop = false;
             web = controller.CoreWebView2;
@@ -240,9 +241,9 @@ sealed class Host : Form {
         }
         reason = "Could not verify the video. Reopen Reels and try again.";
         var parts = result.Trim('"').Split(',');
-        if (parts.Length != 8) return null;
-        var info = new int[8];
-        for (int i=0; i<8; ++i) if (!int.TryParse(parts[i],out info[i]) || info[i]<0) return null;
+        if (parts.Length != 10) return null;
+        var info = new int[10];
+        for (int i=0; i<info.Length; ++i) if (!int.TryParse(parts[i],out info[i]) || info[i]<0) return null;
         if (info[0]==0 || info[1]>4 || info[6]>8192 || info[7]>8192 || info[4]<100 || info[5]<100 ||
             (long)info[2]+info[4]>info[6] || (long)info[3]+info[5]>info[7]) return null;
         return info;
@@ -253,10 +254,10 @@ sealed class Host : Form {
         using (var g = Graphics.FromImage(output)) {
             float sx = (float)image.Width/v[6], sy = (float)image.Height/v[7];
             var source = new RectangleF(v[2]*sx,v[3]*sy,v[4]*sx,v[5]*sy);
-            float scale = Math.Min(512/source.Width,910/source.Height);
+            float scale = Math.Min(output.Width/source.Width,output.Height/source.Height);
             float w = source.Width*scale, h = source.Height*scale;
             g.Clear(Color.Black);
-            g.DrawImage(image, new RectangleF((512-w)/2,(910-h)/2,w,h), source, GraphicsUnit.Pixel);
+            g.DrawImage(image, new RectangleF((output.Width-w)/2,(output.Height-h)/2,w,h), source, GraphicsUnit.Pixel);
         }
     }
     // One capture at a time. Validate each completed image, then start the
@@ -264,7 +265,7 @@ sealed class Host : Form {
     async Task StreamFrames() {
         var timer = Stopwatch.StartNew();
         long scrollUntil = 0, deadline = 0;
-        using (var frame = new Bitmap(512,910,PixelFormat.Format32bppPArgb))
+        using (var frame = new Bitmap(Channel.Width,Channel.Height,PixelFormat.Format32bppPArgb))
         using (var first = new MemoryStream(256*1024))
         using (var second = new MemoryStream(256*1024)) {
             var bytes = first;
@@ -289,6 +290,14 @@ sealed class Host : Form {
                         await Task.Delay(120);
                     } else await Task.Delay(70);
                     continue;
+                }
+                if (action == 3 && meta[0] == token && meta[1] == 3 && meta[8] > 0 && meta[8] < meta[6]
+                    && meta[9] > 0 && meta[9] < meta[7] && timer.ElapsedMilliseconds-start < 150) {
+                    var target = new Point(meta[8]*ClientSize.Width/meta[6],meta[9]*ClientSize.Height/meta[7]);
+                    player.SendMouseInput(CoreWebView2MouseEventKind.Move,0,0,target);
+                    player.SendMouseInput(CoreWebView2MouseEventKind.LeftButtonDown,CoreWebView2MouseEventVirtualKeys.LeftButton,0,target);
+                    player.SendMouseInput(CoreWebView2MouseEventKind.LeftButtonUp,0,0,target);
+                    player.SendMouseInput(CoreWebView2MouseEventKind.Leave,0,0,Point.Empty);
                 }
                 var completed = bytes;
                 bytes = bytes == first ? second : first;

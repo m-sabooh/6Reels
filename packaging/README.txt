@@ -1,4 +1,4 @@
-6Reels | Windows x64 | Story mode prototype
+6Reels v0.2.0 | Windows x64 | Story mode prototype
 
 Install
 -------
@@ -45,11 +45,14 @@ First run
 Controls
 --------
   D-pad down / up, arrow keys or wheel    Next / previous
-  A or Enter                              Like when "A Like" is visible
+  Controller A, keyboard L or Enter       Like when "A / L Like" is visible
   X or M                                  Mute or unmute the browser
   B, Esc, Backspace or End                 Exit
 
-Release A after opening. Only press Like on a Reel you want to like.
+Keyboard A stays available for steering. WASD, Shift, Space, controller
+sticks and triggers pass through to the game. Use the wheel or D-pad while
+moving. ViceHook groups mouse buttons with the wheel, so clicks stay blocked.
+Release controller A after opening. Only press Like on a Reel you want to like.
 A single press can change your real account. "Liked" reflects the page's
 English Unlike label. It cannot verify server persistence. If the status
 is ambiguous, Like is disabled. Instagram may mute playback separately.
@@ -57,10 +60,11 @@ The player does not expose a general browser or arbitrary clicks.
 
 Limits
 ------
-This is an experimental WebView2 integration. The launcher scanner and an
-offline browser and phone simulation were tested. Live Instagram, real
-handset rendering, calls, audio, Kerosene and frame generation need in-game
-testing. The site may reject embedded sign-in, pause playback or change its
+The viewer scales 360 x 640 video to the phone. ViceHook.log records uploads
+per second and game-thread upload time every ten seconds during playback.
+These numbers do not measure displayed FPS or total GPU overhead.
+This is an experimental integration. Verify controls, Like and performance
+in game. The site may reject embedded sign-in, pause playback or change its
 controls. If sign-in or playback is blocked, stop. Do not copy cookies.
 Only the Instagram Reels route is eligible. A detected prompt stops viewing.
 The visual crop may still show in-page overlays. Press End to stop sharing.

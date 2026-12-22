@@ -11,7 +11,7 @@ HMODULE self;
     X(layerBegin) X(layerEnd) X(layerFree) X(drawText) X(drawRect) X(drawImage) \
     X(createTextureFromPixels) X(setTexturePixels) X(inputOwnerPush) X(inputOwnerPop) \
     X(inputOwnerIsTop) X(inputOwnerTop) X(getMouseState) X(keyboardHandlerRegister) \
-    X(eventSubscribe) X(unloadHandlerRegister) X(scriptWait)
+    X(eventSubscribe) X(unloadHandlerRegister) X(scriptWait) X(blockGameKey)
 #define MEMBER(fn) decltype(&::fn) fn{};
 struct Api {
     MEMBER(scriptRegister) MEMBER(scriptUnregister) MEMBER(showNotification) MEMBER(logLine)
@@ -38,6 +38,37 @@ bool openRequested, probeRequested, interrupted, probe;
 Command request;
 int32_t wheel;
 unsigned counter;
+// Log aggregate throughput and upload cost, never page or account data.
+struct StreamStats {
+    ULONGLONG since{};
+    LARGE_INTEGER frequency{};
+    unsigned uploads{};
+    LONGLONG total{}, peak{};
+    void reset(ULONGLONG now) {
+        *this = {};
+        since = now;
+        QueryPerformanceFrequency(&frequency);
+    }
+    void report(ULONGLONG now) {
+        if (!uploads || now <= since) return;
+        double ms = 1000.0 / frequency.QuadPart;
+        char line[160];
+        sprintf_s(line, "6Reels: %.1f uploads/s, upload + layer avg %.2f ms, peak %.2f ms",
+                  1000.0 * uploads / (now-since), total*ms/uploads, peak*ms);
+        vh.logLine(line);
+        reset(now);
+    }
+    void record(LARGE_INTEGER begin, ULONGLONG now) {
+        LARGE_INTEGER end;
+        QueryPerformanceCounter(&end);
+        auto cost = end.QuadPart - begin.QuadPart;
+        if (!uploads) since = now;
+        ++uploads;
+        total += cost;
+        peak = std::max(peak,cost);
+        if (now-since >= 10000) report(now);
+    }
+} stats;
 
 void show(int layer) {
     if (visible == layer) return;
@@ -51,6 +82,7 @@ void closeView(const char* reason = nullptr) {
     if (owner) vh.inputOwnerPop(owner);
     owner = 0;
     browser.stop();
+    stats.report(GetTickCount64());
     if (probe) {
         char msg[100];
         sprintf_s(msg, "6Reels probe: %u uploads in %llu ms", counter, GetTickCount64()-started);
@@ -92,7 +124,7 @@ void key(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
     if (k == VK_DOWN || k == VK_GAMEPAD_DPAD_DOWN) request = Next;
     if (k == VK_UP || k == VK_GAMEPAD_DPAD_UP) request = Previous;
     if (k == 'M' || k == VK_GAMEPAD_X) request = Mute;
-    if ((k == VK_RETURN || k == VK_GAMEPAD_A) && request == None && GetTickCount64() >= allowLike)
+    if ((k == 'L' || k == VK_RETURN || k == VK_GAMEPAD_A) && request == None)
         request = Like;
 }
 
@@ -111,11 +143,12 @@ void diagnostic() {
             for (int dy=0; dy<16; dy++)
                 std::fill_n(pixels+(410+b/3*18+dy)*Width+412-i*72+b%3*18,16,0xffffffffu);
 }
-bool paint(bool video) {
+bool paint(bool video, bool compact = false) {
     if (video) {
+        int w = compact ? StreamWidth : Width, h = compact ? StreamHeight : Height;
         int& id = textures[current ^= 1];
-        if (id < 0) id = vh.createTextureFromPixels(pixels, Width, Height);
-        else if (!vh.setTexturePixels(id, pixels, Width, Height)) return false;
+        if (id < 0) id = vh.createTextureFromPixels(pixels, w, h);
+        else if (!vh.setTexturePixels(id, pixels, w, h)) return false;
         if (id < 0) return false;
     }
     screen = vh.layerBegin(screen);
@@ -129,7 +162,7 @@ bool paint(bool video) {
         vh.drawText("MOTION TEST",.96f,.019f,.019f,pink,2);
         text("End / B   Close",.96f,.022f);
     } else {
-        const char* hearts[] = {"", "A  Like", "Liked", "Checking...", "Unconfirmed"};
+        const char* hearts[] = {"", "A / L  Like", "Liked", "Checking...", "Unconfirmed"};
         if (video && heart >= 0 && heart <= 4) vh.drawText(hearts[heart],.96f,.017f,.023f,pink,2);
         text(muted ? "Up / Down     X  Unmute     B  Back" : "Up / Down     X  Mute     B  Back",.961f,.021f);
     }
@@ -138,10 +171,11 @@ bool paint(bool video) {
     return visible == screen;
 }
 void start(bool test, int32_t initialWheel, ULONGLONG now) {
-    owner = vh.inputOwnerPush(self, "6Reels", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV | VH_BLOCK_MOUSE);
+    owner = vh.inputOwnerPush(self, "6Reels", VH_BLOCK_PAD_NAV | VH_BLOCK_MOUSE);
     if (!owner) return;
     probe = test;
     started = now;
+    stats.reset(now);
     allowLike = now + 650;
     wheel = initialWheel;
     nextScroll = lastFrame = counter = 0;
@@ -181,21 +215,31 @@ void pump(ULONGLONG now, int32_t position) {
     }
     if ((request == Next || request == Previous) && now >= nextScroll) {
         if (browser.send(request, token)) { nextScroll = now+350; allowLike = now+900; }
-    } else if (request == Mute || (request == Like && heart == Available && token && now >= allowLike && now-lastFrame < 250)) {
-        if (browser.send(request, token) && request == Like) allowLike = now+1500;
+    } else if (request == Mute) {
+        browser.send(request, token);
+    } else if (request == Like && heart == Available && token) {
+        if (now < allowLike || now-lastFrame >= 250 || !browser.send(Like, token))
+            vh.showNotification("6Reels: wait for playback to settle");
+        else {
+            allowLike = now+1500;
+            vh.logLine("6Reels: Like requested");
+        }
     }
     if (!InterlockedCompareExchange(&f.busy, 1, 0)) {
         LONG state = f.state;
-        bool fresh = state == Playing && f.sequence != lastSeq;
+        bool fresh = (state == Playing || state == Compact) && f.sequence != lastSeq;
+        LARGE_INTEGER begin{};
         if (fresh) {
-            memcpy(pixels, f.pixels, sizeof pixels);
+            QueryPerformanceCounter(&begin);
+            memcpy(pixels, f.pixels, state == Compact ? StreamWidth*StreamHeight*sizeof(uint32_t) : sizeof pixels);
             lastSeq = f.sequence; lastFrame = now;
             token = f.token; heart = f.heart; muted = f.muted;
         }
         InterlockedExchange(&f.busy, 0);
         if (state == Blocked) { closeView("6Reels: check sign-in and enable viewing on desktop"); return; }
         if (state == Failed) { closeView("6Reels: playback unavailable"); return; }
-        if (fresh && !paint(true)) { closeView("6Reels: texture upload failed"); return; }
+        if (fresh && !paint(true, state == Compact)) { closeView("6Reels: texture upload failed"); return; }
+        if (fresh) stats.record(begin, now);
         if (state == Loading && token) {
             token = 0;
             if (!paint(false)) { closeView(); return; }
@@ -212,6 +256,10 @@ void tick() {
     if (interrupted || !phone || !inFront || (owner && !vh.inputOwnerIsTop(owner)) || (owner && !probe && !focused)) {
         if (owner || visible) closeView();
     } else if (owner) {
+        // Keep WASD, sprint, handbrake, analog sticks and triggers in the game.
+        // ViceHook groups wheel interception with mouse buttons.
+        for (int vk : {VK_UP, VK_DOWN, VK_RETURN, VK_BACK, VK_ESCAPE, int('L'), int('M')})
+            vh.blockGameKey(vk);
         pump(GetTickCount64(), mouse.wheel);
     } else if (vh.inputOwnerTop(nullptr,0) == 0) {
         if (probeRequested || (openRequested && focused)) start(probeRequested, mouse.wheel, GetTickCount64());

@@ -1,6 +1,6 @@
 # 6Reels
 
-Watch and scroll Instagram Reels on the GTA VI phone. This experimental Windows x64 mod uses ViceHook and a dedicated Microsoft Edge WebView2 profile. It targets story mode with VODKA.
+Watch and scroll Instagram Reels on your 6 phone. This experimental Windows x64 mod uses ViceHook and a dedicated Microsoft Edge WebView2 profile. It targets story mode with VODKA.
 
 ## Getting started
 
@@ -9,7 +9,9 @@ Watch and scroll Instagram Reels on the GTA VI phone. This experimental Windows 
 3. Open `6Reels\6ReelsHost.exe` in your mods folder. Sign in on Instagram, open a Reel and select **Enable viewing**. Let setup close itself.
 4. Open the in-game phone and select the gray tile labeled **Instagram**. Use the wheel, arrow keys or D-pad to scroll. Press **Esc** or controller **B** to exit.
 
-This first build supports playback and scrolling. It takes over keyboard input while open. Like is experimental and can affect your real account. Avoid recording private content. Use desktop setup to sign out or clear the local browser profile.
+Version 0.2.0 leaves WASD available while the viewer is open. Like is experimental and can affect your real account. Avoid recording private content. Use desktop setup to sign out or clear the local browser profile.
+
+WebView2 keeps sign-in data in `%LOCALAPPDATA%\6Reels\WebView2`. Keep that folder private. The player token in the source is a random number used to match a button press to the displayed Reel. It carries no Instagram credentials.
 
 6Reels is an unofficial project under the [MIT license](LICENSE). It is unaffiliated with Rockstar Games, Take-Two and Meta. Third-party components retain their own licenses.
 
@@ -32,4 +34,6 @@ The test suite loads the release ASI with a mock ViceHook, exercises an offline 
 - The interactive prototype goes directly to WebView2 composition. It uses CapturePreviewAsync on the dedicated viewer, with one JPEG in progress and the previous one being fitted to opaque BGRA. No desktop capture API is involved. The route and active player must match across each preview.
 - The companion receives only an inherited anonymous mapping. It carries a fixed-size frame, numeric status, a heartbeat and one pending command. A job object ties browser lifetime to the plugin. The game never waits for a new frame. No ports, named pipes, credentials or script strings cross the mapping.
 - The in-page check in src/player.js only attempts a Like on a fresh command carrying the displayed video's token. It requires one eligible visible player and a stable, matching English accessibility label. An unconfirmed press is never retried automatically. The site can still change markup and behavior. Treat the live integration as unverified.
-- In-game performance, controller behavior, audio, call interruptions, long sessions and Like persistence need further testing.
+- WebView2 renders at 360 x 640 with a scaled viewport. The ASI accepts both compact frames and legacy 512 x 910 frames. Only the diagnostic keeps the original full resolution in the current package. Upload and layer timing in ViceHook.log excludes asynchronous rendering.
+- The viewer reserves the navigation pad, mouse buttons and wheel, and individual phone keys. WASD, Shift, Space, sticks and triggers pass through. Keyboard L or Enter and controller A request a Like. WebView2 delivers one mouse press to the verified button. The offline fixture rejects scripted DOM clicks. Run the tests with SIXREELS_TEST_PAD=1 to test controller A instead of L.
+- Real phone FPS, simultaneous driving and viewing, audio, incoming calls, long sessions and Like persistence need in-game verification.

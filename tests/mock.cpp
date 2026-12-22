@@ -40,7 +40,7 @@ VH_API int layerBegin(int id) { canLike = liked = muted = false; return id ? id 
 VH_API void layerEnd() {}
 VH_API void layerFree(int) {}
 VH_API void drawText(const char* msg,float,float,float,uint32_t,int) {
-    if (strstr(msg,"A  Like")) canLike=true;
+    if (strstr(msg,"A / L  Like")) canLike=true;
     if (!strcmp(msg,"Liked")) liked=true;
     if (strstr(msg,"Unmute")) muted=true;
 }
@@ -51,15 +51,16 @@ VH_API void drawImage(int id,float,float,float,float,float) {
     ++frames;
 }
 VH_API BOOL setTexturePixels(int,const uint32_t* p,int w,int h) {
-    check(w==512 && h==910,"frame size");
-    auto color = p[455*512+256];
+    check((w==512 && h==910) || (w==360 && h==640),"frame size");
+    auto color = p[(h/2)*w+w/2];
     red = (color>>16&255)>150 && (color>>8&255)<100;
     green = (color>>8&255)>145 && (color>>16&255)<90;
     if (red) {
         // The fixture draws a moving white bar on this row. Only count
         // changed pictures, even when WebView2 returns duplicate previews.
         unsigned sample = 0;
-        for (int x=0; x<512; ++x) if ((p[110*512+x] & 255)>180) sample += x;
+        check(w==360,"full-size player upload");
+        for (int x=0; x<w; ++x) if ((p[(h/8)*w+x] & 255)>180) sample += x;
         if (sample != lastSample) ++unique;
         lastSample = sample;
     }
@@ -69,7 +70,14 @@ VH_API int createTextureFromPixels(const uint32_t* p,int w,int h) {
     check(texture<2,"too many textures"); setTexturePixels(texture,p,w,h); return texture++;
 }
 VH_API int inputOwnerPush(HMODULE,const char*,uint32_t mask) {
-    check(!owned && mask==7,"wrong input block"); owned=true; return 7;
+    check(!(mask & VH_BLOCK_KEYBOARD),"WASD blocked by viewer");
+    check(!owned && mask==(VH_BLOCK_PAD_NAV | VH_BLOCK_MOUSE),"wrong input block"); owned=true; return 7;
+}
+static bool arrows, likeKey;
+VH_API void blockGameKey(int k) {
+    check(k!='W' && k!='A' && k!='S' && k!='D' && k!=VK_SPACE && k!=VK_SHIFT,"movement key blocked");
+    if (k==VK_DOWN) arrows=true;
+    if (k=='L') likeKey=true;
 }
 VH_API BOOL inputOwnerPop(int id) { check(owned && id==7,"pop mismatch"); owned=false; return TRUE; }
 VH_API BOOL inputOwnerIsTop(int) { return owned; }
@@ -111,11 +119,15 @@ VH_API void scriptWait(DWORD) {
             check(shown==2,"player"); baseline=unique; advance();
         } break;
     case 6:
-        check(canLike && !liked,"held A changed Like state");
+        check(arrows && likeKey,"viewer keys leaked");
+        press('A');
+        check(canLike && !liked,"steering or held A changed Like state");
         if (ms>=3000) {
             printf("Fixture motion: %.1f unique fps\n",(unique-baseline)*1000.0/ms);
             check(unique-baseline > 30,"video stalled");
-            keys(VK_GAMEPAD_A,1,0,0,0,1,1); press(VK_GAMEPAD_A); advance();
+            keys(VK_GAMEPAD_A,1,0,0,0,1,1);
+            press(GetEnvironmentVariableW(L"SIXREELS_TEST_PAD",nullptr,0) ? VK_GAMEPAD_A : 'L');
+            advance();
         } break;
     case 7:
         if (liked && red) { press(VK_GAMEPAD_X); advance(); } break;

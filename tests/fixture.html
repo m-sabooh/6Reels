@@ -32,7 +32,8 @@ function show() {
   const b = document.createElement("button");
   b.textContent = "Heart";
   b.setAttribute('aria-label', index || likes ? 'Unlike' : 'Like');
-  b.onclick = () => {
+  b.onclick = e => {
+    if (!e.isTrusted) { document.title = "rejected synthetic click"; return; }
     document.title = "click " + index + " count " + ++likes;
     b.setAttribute('aria-label', 'Unlike');
   };
